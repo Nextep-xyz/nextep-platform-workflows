@@ -32,11 +32,16 @@ source "$here/lib/root-kinds.sh"
 source "$here/lib/safe-text.sh"
 # shellcheck source=lib/guardrails.sh
 source "$here/lib/guardrails.sh"
+# shellcheck source=lib/evidence.sh
+source "$here/lib/evidence.sh"
 PROFILES_FILE="$here/../contracts/package-profiles.yml"
 SEP=$'\x1f'
 TICK=$'\x60'
 
-summary="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
+# where the section is written: a part of the evidence buffer when the job has one (the opt-in and the full policy are two parts), else the summary of the step
+summary_part=30-policy
+[[ ${POLICY_PHASE:-full} != optin ]] || summary_part=10-optin
+summary="$(summary_target "$summary_part")"
 mode="$(enforcement_mode "${ENVIRONMENT-}")"
 env_shown="$(safe_path "${ENVIRONMENT-}")"
 [[ -n $env_shown ]] || env_shown="unset"

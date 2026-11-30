@@ -1,0 +1,74 @@
+# Catalog of the checks of the evidence checklist (docs/runbook.md section 14): one entry per check id, with its title, its group, where the data comes
+# from and, for EVERY way a row can stop being green, the text of its `Fix:`. The checklist at the top of the gate summary is DERIVED from data
+# (scripts/evidence.sh compose); this file is the only place where the words live, so adding a package or a validation is editing YAML, not code.
+#   id         the id a producer passes to `ev_add` (scripts/evidence.sh). `dynamic: true` means the real row id carries a suffix (PKG:<package>, VAL:<label>).
+#   can_fail   false only for a check that is always green or not applicable (NOPKG). Every other id needs a non-empty `fix` (gate EV-FIX).
+#   fix        cause -> text. The placeholders <name> are filled by the compositor with values already reduced by lib/safe-text.sh; a placeholder that
+#              is left unresolved in a row is a defect of the compositor (it refuses to print it). The literal <ID> of the PF-5/FAIL texts is the
+#              id of a rule in a documentation path, not a placeholder.
+# The ids and the causes are crossed with the producers by the gate EV-CATALOG (it walks scripts/ and fails on an id that is not here, or here and
+# without producer). Texts are English like the rest of the output and are written to be read right after "Fix:".
+version: 1
+
+groups:
+  optin: "Opt-in"
+  packages: "Packages"
+  pipeline: "Pipeline"
+
+checks:
+  OPTIN:
+    title: "`root-kinds` declared"
+    group: optin
+    source: "packages-evidence.sh findings: PF-1, PF-2, PF-4"
+    fix:
+      PF-1: "set the input `root-kinds`, e.g. `{\".\":\"backend\",\"infra\":\"iac\"}` (kinds: <kinds>)"
+      PF-2: "add `<root>` to `root-kinds` with its kind"
+      PF-4: "declare `<root>` as `iac` in `root-kinds` (it has CDK files)"
+  ROOTS:
+    title: "per-root checks"
+    group: packages
+    source: "derived: nothing can be evaluated per root until the opt-in is declared"
+    fix:
+      SKIP: "resolve <blocker> first (`<detail>`)"
+  PKG:
+    dynamic: true
+    title: "`<package>` required, locked, Release origin"
+    group: root
+    source: "packages-evidence.sh findings: PF-3, PF-6, PF-8, PF-9 for the package of the root"
+    fix:
+      PF-3: "add `<package>` to `<manifest>` (devDependencies) as an exact Release URL and commit the updated lockfile"
+      PF-6: "install `<root>` (list it in `install-dirs`) and commit its lockfile"
+      PF-8: "upgrade `<package>` to `<min>` or later (recommended `<rec>`)"
+      PF-9: "upgrade `<package>` to `<rec>` when you can (does not block)"
+  RULES:
+    title: "guard rules loaded"
+    group: root
+    source: "packages-evidence.sh findings: PF-5 (the installed package cannot list its rules); the count comes from the Packages part"
+    fix:
+      PF-5: "reinstall `<root>` with the frozen lockfile and check the version of `<package>` (the installed package cannot list its rules)"
+      SKIP: "resolve <blocker> first (`<detail>`)"
+      NOLIST: "open *Packages* below: the rules of `<package>` were not recorded (the packages step did not run in this job)"
+  GUARD:
+    title: "guard run"
+    group: root
+    source: "the result of the package-guardrails step: pass | fail | warn | missing | skipped"
+    fix:
+      FAIL: "open *Guardrails output* below and fix the listed rules (each id has a page `docs/rules/<ID>.md` in the package), then push again"
+      PF-7: "set the input `guardrails-command` to a command that runs `nextep-guardrails` (the default `make guardrails` needs that target in the repository)"
+      SKIP: "resolve <blocker> first (`<detail>`)"
+      SKIP_UNKNOWN: "open the log of the job: an earlier step was skipped or cancelled, and no row above explains it"
+  NOPKG:
+    title: "`@nextep/*` packages"
+    group: root
+    can_fail: false
+    source: "contracts/package-profiles.yml: a kind with `required: []`"
+  VAL:
+    dynamic: true
+    title: "<label>"
+    group: pipeline
+    source: "the `validations` input of the composite: <label>=steps.<id>.outcome, one line per validation step of the job"
+    fix:
+      FAIL: "open the log of the step `<step>` in this job and fix it; the gate re-runs on the next push"
+      SKIP: "resolve <blocker> first (`<detail>`)"
+      SKIP_UNKNOWN: "open the log of the job: an earlier step was skipped or cancelled, and no row above explains it"
+      NONE: "pass the outcome of every validation step to the evidence summary step, one `label=steps.ID.outcome` line each"

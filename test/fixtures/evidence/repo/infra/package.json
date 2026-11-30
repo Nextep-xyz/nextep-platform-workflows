@@ -1,0 +1,1 @@
+{ "name": "shop-api-infra", "private": true, "devDependencies": { "@nextep/cdk-guardrails": "https://github.com/example-org/example-packages/releases/download/cdk-guardrails-v0.3.0/nextep-cdk-guardrails-0.3.0.tgz" } }

@@ -1,0 +1,12 @@
+name: evidence-begin
+description: Creates the evidence buffer of the gate job (a 0700 directory in RUNNER_TEMP) and exports NEXTEP_EVIDENCE_DIR for the steps that follow. From then on the writers of the job (the opt-in, the policy, the packages evidence, the commands of the repository) append to parts of the buffer instead of the summary, and nextep-evidence-summary composes the one real summary with the checklist on top. It must be the first step after the checkout. No network, no secret, no permission; without it every writer appends to the summary exactly as before.
+runs:
+  using: composite
+  steps:
+    - name: Create the evidence buffer
+      shell: bash
+      env:
+        SCRIPTS: ${{ github.action_path }}/../../../scripts
+      run: |
+        set -euo pipefail
+        "$SCRIPTS/evidence.sh" begin

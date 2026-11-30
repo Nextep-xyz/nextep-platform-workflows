@@ -1,0 +1,52 @@
+name: nextep-evidence-summary
+description: Composes the summary of the gate job from the evidence buffer - a checklist on top, derived from data (the findings of the packages policy, the profile, the real result of the package guard and the real outcome of every validation step) and the detail of every writer collapsed below. Honest by construction - it never prints a fixed "all OK". It runs in a child process and never fails the job; if it cannot compose, the summary says so in red and keeps the raw parts. No network, no secret, no permission.
+inputs:
+  install-dirs:
+    description: Comma separated package roots (the same value the install used).
+    required: false
+    default: "."
+  package-manager:
+    description: npm or pnpm.
+    required: false
+    default: pnpm
+  root-kinds:
+    description: "The kind of each root, as a JSON object {\"<root>\": \"<kind>\"} (already validated by the workflow). Empty means the repository has not opted in."
+    required: false
+    default: ""
+  environment:
+    description: "The environment of the run (dev, stg or prod). It only decides whether a red row is a blocker or a warning (scripts/lib/enforcement.sh); it never changes what is read."
+    required: false
+    default: ""
+  guardrails-result:
+    description: "What the package-guardrails step reported (its output `result`): pass, fail, warn, missing or skipped. A fixed value defeats the purpose."
+    required: false
+    default: ""
+  guardrails-command:
+    description: The command of the package guard, only to name it in its row.
+    required: false
+    default: ""
+  validations:
+    description: "One `<label>=<outcome>` per line, where the outcome is `steps.<id>.outcome` of a validation step. A fixed value defeats the purpose (gate EV-OUTCOME)."
+    required: true
+runs:
+  using: composite
+  # The calling step carries `if: always()` (gate EV-WIRING) and so does the step below: the checklist must also be written when the validation failed.
+  steps:
+    - name: Compose the evidence summary
+      if: always()
+      shell: bash
+      env:
+        SCRIPTS: ${{ github.action_path }}/../../../scripts
+        INSTALL_DIRS: ${{ inputs.install-dirs }}
+        PACKAGE_MANAGER: ${{ inputs.package-manager }}
+        ROOT_KINDS: ${{ inputs.root-kinds }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        GUARDRAILS_RESULT: ${{ inputs.guardrails-result }}
+        GUARDRAILS_COMMAND: ${{ inputs.guardrails-command }}
+        VALIDATIONS: ${{ inputs.validations }}
+        # The platform code that runs this step (its own action context, not the OIDC claim job_workflow_ref, which the github context lacks).
+        ACTION_REPOSITORY: ${{ github.action_repository }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: |
+        set -euo pipefail
+        "$SCRIPTS/evidence.sh" compose

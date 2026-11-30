@@ -1,0 +1,58 @@
+# Coverage of the evidence checklist (docs/runbook.md section 14), declared once and discovered on disk by the gates EV-SURFACE and EV-SINGLE-WRITER:
+# every .github/workflows/lego-*.yml says here what it does with the checklist, and every script that still names the summary of the run says why.
+#   adopts   compose          the gate job has the evidence buffer and the composed checklist (evidence-begin + nextep-evidence-summary)
+#            summary-format   same title and states, no packages layer (not implemented yet)
+#            exempt           not adopted yet; `reason` is mandatory. An entry that says `exempt` for a workflow that already carries the composite fails.
+# A workflow that appears on disk and not here fails, and so does an entry whose workflow no longer exists (stale).
+workflows:
+  lego-aws-cicd:
+    adopts: compose
+  lego-aws-environment-deploy:
+    adopts: compose
+  lego-node-ci:
+    adopts: exempt
+    reason: pending until F1 is proven
+  lego-package-release:
+    adopts: exempt
+    reason: pending until F1 is proven
+  lego-aws-package-publish:
+    adopts: exempt
+    reason: pending until F1 is proven
+  lego-aws-image-publish:
+    adopts: exempt
+    reason: pending until F1 is proven
+  lego-engine-notify:
+    adopts: exempt
+    reason: pending until F1 is proven
+  lego-engine-sync:
+    adopts: exempt
+    reason: pending until F1 is proven
+
+# Workflows of this repository that no caller invokes (their own machinery). The gate only checks that they exist.
+not-invocable:
+  release.yml: machinery of this repository, not callable
+  self-ci.yml: machinery of this repository, not callable
+
+# The scripts that name the real summary of a run in code (not in a comment) and are NOT the compositor, `summary_target` or the redirection of
+# run-command.sh (those three are the engine and need no entry). One entry per file, with the reason; the gate EV-SINGLE-WRITER fails on a file that
+# names the summary and is not here, and on an entry whose file no longer names it (stale).
+#   workflow  the exempt workflow the writer belongs to (it must still be `exempt` above: when that workflow adopts the checklist the entry must go)
+#   job       a job other than the gate job (it has its own summary, so it never competes with the checklist)
+#   internal  true for the scripts of this repository's own CI
+writers:
+  - file: scripts/tarball-release.sh
+    workflow: lego-package-release
+  - file: scripts/package-publish.sh
+    workflow: lego-aws-package-publish
+  - file: scripts/image-publish.sh
+    workflow: lego-aws-image-publish
+  - file: scripts/engine-notify.sh
+    workflow: lego-engine-notify
+  - file: scripts/engine-sync.sh
+    workflow: lego-engine-sync
+  - file: scripts/lib/telemetry.sh
+    job: telemetry-phone-home
+  - file: scripts/telemetry-send.sh
+    job: telemetry-phone-home
+  - file: scripts/ci/verify-release-tags.sh
+    internal: true

@@ -10,6 +10,8 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 # shellcheck source=lib/enforcement.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/enforcement.sh"
+# shellcheck source=lib/evidence.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/evidence.sh"
 
 label="${1:?usage: run-command.sh <label>}"
 cmd="${CMD-}"
@@ -18,11 +20,19 @@ if [[ -z $cmd ]]; then
   exit 0
 fi
 guardrails_mode="$(enforcement_mode "${APP_ENV-}")"
+# Inside a job with the evidence buffer the summary the command writes (the table of the guardrails CLI, a test reporter) is redirected to its own part of
+# the buffer: it lands collapsed and labelled "not verified by the platform", never in the middle of the checklist. Without the buffer nothing changes.
+child_summary=""
+if evidence_buffered; then
+  child_summary="$(summary_target "20-$label")"
+  : >>"$child_summary"
+fi
 rc=0
 echo "::group::${label}"
 (
   unset CMD
   export NEXTEP_GUARDRAILS_MODE="$guardrails_mode"
+  [[ -z $child_summary ]] || export GITHUB_STEP_SUMMARY="$child_summary"
   exec bash -c "$cmd"
 ) || rc=$?
 echo "::endgroup::"

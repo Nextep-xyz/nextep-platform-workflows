@@ -256,6 +256,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The evidence buffer (docs/runbook.md section 14): the first step after the checkout, so every writer that follows (the opt-in, the policy, the
+      # packages evidence, the commands of the repository) appends to a part of the buffer, and the checklist composed at the end goes on top.
+      - name: Evidence buffer
+        if: ${{ inputs.packages-evidence }}
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/evidence-begin@main
       # parity: P-EN-01, H-01
       - name: Validate the inputs, the event, the branch guard and the OIDC-stack guard
         uses: Nextep-xyz/nextep-platform-workflows/.github/actions/validate-inputs@main
@@ -341,6 +346,20 @@ jobs:
           validations: |
             Quality gate (lint and tests)=${{ steps.quality-gate.outcome }}
             Package guardrails=${{ steps.package-guardrails.outputs.result }}
+      # The one writer of the real summary: composes the checklist (derived from the real outcomes and findings) on top and the detail of every writer
+      # collapsed below. It runs even when the gate failed, never fails the job, and sits before the end stamp (gate T9).
+      - name: Evidence summary
+        if: ${{ always() && inputs.packages-evidence }}
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/nextep-evidence-summary@main
+        with:
+          install-dirs: ${{ inputs.install-dirs }}
+          package-manager: ${{ inputs.package-manager }}
+          environment: ${{ inputs.environment }}
+          root-kinds: ${{ inputs.root-kinds }}
+          guardrails-result: ${{ steps.package-guardrails.outputs.result }}
+          guardrails-command: ${{ inputs.guardrails-command }}
+          validations: |
+            Quality gate (lint and tests)=${{ steps.quality-gate.outcome }}
       - name: Stamp the end
         id: stamp-end
         if: ${{ always() }}

@@ -51,6 +51,8 @@ source "$here/lib/safe-text.sh"
 source "$here/lib/guardrails.sh"
 # shellcheck source=lib/enforcement.sh
 source "$here/lib/enforcement.sh"
+# shellcheck source=lib/evidence.sh
+source "$here/lib/evidence.sh"
 PROFILES_FILE="$here/../contracts/package-profiles.yml"
 
 # A package is distributed as the tarball of a GitHub Release (lego-package-release). Anything else is not Release evidence.
@@ -673,7 +675,11 @@ render() {
 
 # --- run: render in a child process (its own errexit), append only a COMPLETE block, never fail the job --------------------------------
 run() {
-  local summary="${GITHUB_STEP_SUMMARY:-/dev/stdout}" tmp err rc=0
+  # the summary of the step, or the part 40-packages of the evidence buffer (lib/evidence.sh): with the buffer the verdict, the identity and the
+  # validations belong to the checklist that evidence.sh composes, so this part keeps only the detail (roots, packages, rules)
+  local summary tmp err rc=0 buffered=0
+  summary="$(summary_target 40-packages)"
+  ! evidence_buffered || buffered=1
   tmp="$(mktemp)"
   err="$(mktemp)"
   bash "${BASH_SOURCE[0]}" render >"$tmp" 2>"$err" || rc=$?
@@ -684,7 +690,17 @@ run() {
     if grep -qF "$NOT_GREEN_MARKER" "$tmp"; then
       printf '::warning::packages evidence: at least one package or validation is not green; see the summary of the run\n' >&2
     fi
-    cat "$tmp" >>"$summary"
+    if ((buffered)); then
+      awk -v marker="$NOT_GREEN_MARKER" '
+        /^## @nextep\/\* packages evidence:/ { next }
+        /^\| (Repository|Commit|Ref|Generated \(UTC\)|Run|Platform|Mode) \|/ { next }
+        /^### Validations$/ { skip = 1 }
+        skip { next }
+        $0 == marker { next }
+        { print }' "$tmp" >>"$summary"
+    else
+      cat "$tmp" >>"$summary"
+    fi
   fi
   rm -f "$tmp" "$err"
 }
