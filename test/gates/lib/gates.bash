@@ -107,8 +107,18 @@ gate_discover_lego_workflows() {
 # The workflows with NO cloud (lego-* that are not lego-aws-*): no role, no id-token, no environment, no telemetry. They are a family of
 # their own with their own gates (test/gates/cloud-free.bats). The direction of the exclusion is on purpose: a new lego-* workflow that is not
 # lego-aws-* is a cloud-free workflow, subject to the strictest rules, until someone gives it a family.
+# The engine family (lego-engine-*) is carved out BY NAME, like the package and image families: it holds an OIDC read role, a token of a GitHub App or
+# the write permissions of its own job, which the cloud-free rules forbid (docs/specs/propagacion-de-releases/SPEC.md H1). Giving it a family means
+# giving it its own gates (test/gates/engine-propagation-flow.bats), not relaxing these.
 gate_discover_cloudfree_workflows() {
-  gate_discover "$1" .github/workflows -maxdepth 1 -type f -name 'lego-*.yml' -not -name 'lego-aws-*.yml'
+  gate_discover "$1" .github/workflows -maxdepth 1 -type f -name 'lego-*.yml' -not -name 'lego-aws-*.yml' -not -name 'lego-engine-*.yml'
+}
+
+# The workflows of the engine family (lego-engine-*): they propagate a release of a shared component to the repositories that consume it. `notify` wakes
+# the consumers with a token of a GitHub App; `sync` reads the latest version in ECR (read-only OIDC role), runs the gate of the consumer, commits the
+# new pin and dispatches the deploy. No environment, no database, no telemetry, no deploy of their own.
+gate_discover_engine_workflows() {
+  gate_discover "$1" .github/workflows -maxdepth 1 -type f -name 'lego-engine-*.yml'
 }
 
 # The workflows of the deploy family (lego-aws-cicd, lego-aws-environment-deploy, and whatever else is named lego-aws-* but is not a

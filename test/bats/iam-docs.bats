@@ -96,3 +96,24 @@ load 'helpers'
   jq -e '[.Statement[] | select([.Action] | flatten | any(. == "ecr:GetAuthorizationToken") | not) | .Resource] | flatten | all(test("^arn:aws:ecr:<REGION>:<ACCOUNT>:repository/<REPOSITORY>$"))' "$f" >/dev/null
   jq -e '[.Statement[] | select([.Action] | flatten | any(. == "ecr:GetAuthorizationToken")) | .Action] | flatten == ["ecr:GetAuthorizationToken"]' "$f" >/dev/null
 }
+
+# ---- engine sync read role (lego-engine-sync) -----------------------------------------------------------------------------
+
+@test "EP-IAM: the engine sync trust policy pins the workflow file at an exact tag and ONE branch of ONE repository (no wildcard)" {
+  local f="$REPO_ROOT/docs/iam/engine-sync-read-trust-policy.example.json"
+  jq -e . "$f" >/dev/null
+  jq -e '.Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"' "$f" >/dev/null
+  jq -e '.Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:job_workflow_ref"] | (type == "array" or type == "string") and ([.] | flatten | all(test("/\\.github/workflows/lego-engine-sync\\.yml@refs/tags/v[0-9]+\\.[0-9]+\\.[0-9]+$")))' "$f" >/dev/null
+  # the subject is an exact string (StringEquals) naming one branch: the ring that is synchronized
+  jq -e '.Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] | test("^repo:[^*]+:ref:refs/heads/[A-Za-z0-9._/-]+$")' "$f" >/dev/null
+  ! jq -e '.Statement[0].Condition | .. | strings | select(test("[*]"))' "$f" >/dev/null
+  ! jq -e '.Statement[0].Condition | .. | strings | select(test("lego-aws-"))' "$f" >/dev/null
+}
+
+@test "EP-IAM: the engine sync read policy allows exactly ecr:DescribeImages on ONE repository and nothing that writes, mints a token or pulls layers" {
+  local f="$REPO_ROOT/docs/iam/engine-sync-read-policy.example.json"
+  jq -e . "$f" >/dev/null
+  [ "$(jq -c '[.Statement[] | .Action] | flatten | sort' "$f")" = '["ecr:DescribeImages"]' ]
+  jq -e '[.Statement[] | select(.Effect != "Allow")] | length == 0' "$f" >/dev/null
+  jq -e '[.Statement[] | .Resource] | flatten | all(test("^arn:aws:ecr:<REGION>:<ACCOUNT>:repository/<REPOSITORY>$"))' "$f" >/dev/null
+}

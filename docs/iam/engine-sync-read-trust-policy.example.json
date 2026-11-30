@@ -1,0 +1,21 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::<ACCOUNT>:oidc-provider/token.actions.githubusercontent.com"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+          "token.actions.githubusercontent.com:job_workflow_ref": [
+            "example-org/nextep-platform-workflows/.github/workflows/lego-engine-sync.yml@refs/tags/v2.2.0"
+          ],
+          "token.actions.githubusercontent.com:sub": "repo:example-org/consumer-a:ref:refs/heads/develop"
+        }
+      }
+    }
+  ]
+}

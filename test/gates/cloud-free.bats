@@ -33,7 +33,7 @@ code_lines() { grep -vE '^[[:space:]]*#' "$GATES_ROOT/$1" || true; }
 
 @test "CF-SEC: the only secret of the cloud-free family is the optional INTERNAL_DENYLIST of lego-node-ci and lego-package-release; nothing else looks like a credential" {
   gate_require_tools yq jq
-  gate_discover CF-SEC contracts -maxdepth 1 -type f -name 'lego-*.contract.yml' -not -name 'lego-aws-*.contract.yml'
+  gate_discover CF-SEC contracts -maxdepth 1 -type f -name 'lego-*.contract.yml' -not -name 'lego-aws-*.contract.yml' -not -name 'lego-engine-*.contract.yml'
   local contracts=("${GATE_SUBJECTS[@]}")
   gate_discover_cloudfree_workflows CF-SEC
   local workflows=("${GATE_SUBJECTS[@]}") f name key allowed declared used line
