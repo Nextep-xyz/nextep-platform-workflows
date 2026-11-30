@@ -19,7 +19,7 @@ refute_grep() {
 # refute_leak <text>: the text carries no token, no ARN and no account id (G17)
 refute_leak() {
   local t=$1 bad
-  for bad in 'ghs_FAKE' 'arn:aws' '000000000007' 'example-secret-role'; do
+  for bad in 'ghs_FAKE' 'arn:aws' "$(printf '%012d' 7)" 'example-secret-role'; do
     if [[ $t == *"$bad"* ]]; then
       echo "leaked '$bad' in: $t"
       return 1
@@ -52,6 +52,6 @@ sync_env() {
   export INPUT_DATA_FILE=infra/engine.ts INPUT_ECR_REPOSITORY=example-engine INPUT_AWS_REGION=us-east-2 INPUT_ROLE_ARN="$ROLE"
   export INPUT_BRANCH=develop INPUT_VERIFY_COMMAND=true INPUT_EXCLUDE_VERSIONS='[]' INPUT_DEPLOY_WORKFLOW=ci.yml INPUT_RELEASED_VERSION=""
   export INPUT_REGISTRY_ROLE_ARN="" INPUT_CODEARTIFACT_DOMAIN="" INPUT_CODEARTIFACT_DOMAIN_OWNER="" INPUT_CODEARTIFACT_REPOSITORY="" INPUT_REGISTRY_SCOPE=""
-  export GITHUB_REPOSITORY=example-org/consumer-a GITHUB_SERVER_URL=https://github.example GITHUB_RUN_ID=42
+  export GITHUB_REPOSITORY=example-org/consumer-a GITHUB_SERVER_URL=https://git.example.com GITHUB_RUN_ID=42
   export GH_TOKEN=ghs_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE0001
 }

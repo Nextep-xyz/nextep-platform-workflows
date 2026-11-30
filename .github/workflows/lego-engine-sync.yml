@@ -1,0 +1,268 @@
+# Reusable workflow: keeps the pin of a shared component (a version and an image digest in a data file) of THIS repository at the latest version published in
+# ECR, and redeploys. It resolves the latest X.Y.Z itself with a READ-ONLY role (the event that woke it up is only an alarm clock), runs the gate of the
+# repository against the new pin, commits it to ONE branch and dispatches the deploy workflow. Callers: a workflow_dispatch (the notification of the producer,
+# lego-engine-notify) and a schedule (the reconciler, in case the notification was lost).
+# Contract: contracts/lego-engine-sync.contract.yml (gate G12). The file name and the job names are IRREVERSIBLE: the file name and the tag are part of the trust policy
+# of the read-only role (job_workflow_ref) and the job names of the required checks. Design, guards and the manual steps of a person: docs/specs/propagacion-de-releases/SPEC.md.
+# Three jobs, so that the code of the consumer never meets a write permission (gates EP-PERM, EP-NOCALLERCODE):
+#   resolve  {contents: read, id-token: write}   assumes the read-only ECR role and reads the images. Runs no code of the consumer.
+#   verify   {contents: read, id-token: write}   the ONLY job that runs the command of the consumer, on the rewritten pin. id-token only for the read-only registry
+#                                                login of setup-project (amendment v1.5.0 of G2). Runs only when something changed.
+#   commit   {contents: write, actions: write}   rewrites again on a clean checkout, commits to the branch (no force) and dispatches the deploy. Runs no code of the
+#                                                consumer and holds no id-token. The only job that serializes.
+# The caller decides the ring: `branch` has no default and nothing here forbids or allows an environment. No secret: the commit and the dispatch use the token of the run.
+name: lego-engine-sync
+
+on:
+  workflow_call:
+    inputs:
+      data-file:
+        description: "Data file of the repository that holds the pin. It must contain exactly one \"version: 'X.Y.Z'\" value and exactly one \"digest: 'sha256:<64 hex>'\" value; only those two are rewritten."
+        type: string
+        required: true
+      ecr-repository:
+        description: "Literal name of the ECR repository of the shared component. No placeholders."
+        type: string
+        required: true
+      role-arn:
+        description: "Read-only role (ecr:DescribeImages on that repository) to assume through OIDC. Pass it from a repository variable, never a literal."
+        type: string
+        required: true
+      branch:
+        description: "The ring that is synchronized: the branch that is checked out, commited to and deployed. No default on purpose."
+        type: string
+        required: true
+      verify-command:
+        description: "Command of this repository that validates the new pin (for example its infrastructure tests). It runs with the pin already rewritten and a failure means nothing is committed. Required: there is no 'no gate'."
+        type: string
+        required: true
+      aws-region:
+        description: "AWS region of the ECR repository."
+        type: string
+        default: "us-east-2"
+      exclude-versions:
+        description: "JSON array of versions that must not be taken, for example [\"1.4.0\"]. A rollback is a revert of the pin plus the bad version here, so that the next run does not apply it again."
+        type: string
+        default: "[]"
+      deploy-workflow:
+        description: "Workflow file of this repository that deploys (it must accept workflow_dispatch). It is dispatched on the branch after a commit, and again when the last run on the HEAD did not succeed."
+        type: string
+        default: "ci.yml"
+      released-version:
+        description: "Informational: the version the producer says it released. It is never used to decide anything."
+        type: string
+        default: ""
+      package-manager:
+        description: "npm or pnpm, for the toolchain of the verify job."
+        type: string
+        default: "pnpm"
+      node-version:
+        description: "Node version of the verify job (ignored when node-version-file is set)."
+        type: string
+        default: "22"
+      node-version-file:
+        description: "File with the Node version, for example .nvmrc."
+        type: string
+        default: ""
+      install-dirs:
+        description: "Comma separated package roots to install in the verify job. Each one needs its own lockfile."
+        type: string
+        default: "."
+      registry-role-arn:
+        description: "Optional READ-ONLY registry role for private packages (all five registry inputs or none, from repository variables). Its trust policy must list this workflow."
+        type: string
+        default: ""
+      codeartifact-domain:
+        description: "CodeArtifact domain. Needed with registry-role-arn."
+        type: string
+        default: ""
+      codeartifact-domain-owner:
+        description: "Account id that owns the CodeArtifact domain. Needed with registry-role-arn."
+        type: string
+        default: ""
+      codeartifact-repository:
+        description: "CodeArtifact repository. Needed with registry-role-arn."
+        type: string
+        default: ""
+      registry-scope:
+        description: "npm scope served by that repository, for example @example. Needed with registry-role-arn."
+        type: string
+        default: ""
+    outputs:
+      decision:
+        description: "noop, bumped, held or refused-downgrade."
+        value: ${{ jobs.resolve.outputs.decision }}
+      previous-version:
+        description: "Version the data file held before this run."
+        value: ${{ jobs.resolve.outputs.previous-version }}
+      version:
+        description: "Version resolved in ECR."
+        value: ${{ jobs.resolve.outputs.version }}
+      digest:
+        description: "Digest of that version, read from ECR."
+        value: ${{ jobs.resolve.outputs.digest }}
+      deploy-url:
+        description: "The deploy workflow that was dispatched (empty when none was)."
+        value: ${{ jobs.commit.outputs.deploy-url }}
+
+jobs:
+  resolve:
+    name: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      decision: ${{ steps.resolve.outputs.decision }}
+      changed: ${{ steps.resolve.outputs.changed }}
+      previous-version: ${{ steps.resolve.outputs.previous-version }}
+      version: ${{ steps.resolve.outputs.version }}
+      digest: ${{ steps.resolve.outputs.digest }}
+      held-versions: ${{ steps.resolve.outputs.held-versions }}
+    steps:
+      - name: Check out the ring
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch }}
+          persist-credentials: false
+      # Everything is checked BEFORE the role is assumed: an empty or wrong branch, a data file that does not exist, a literal role or a bad list fails here.
+      - name: Validate the inputs and the ring
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@main
+        with:
+          command: validate
+          checks: ring,data,source,released
+          data-file: ${{ inputs.data-file }}
+          ecr-repository: ${{ inputs.ecr-repository }}
+          aws-region: ${{ inputs.aws-region }}
+          role-arn: ${{ inputs.role-arn }}
+          branch: ${{ inputs.branch }}
+          exclude-versions: ${{ inputs.exclude-versions }}
+          released-version: ${{ inputs.released-version }}
+      - name: Assume the read-only role
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/aws-oidc@main
+        with:
+          role-arn: ${{ inputs.role-arn }}
+          aws-region: ${{ inputs.aws-region }}
+      - name: Resolve the latest version
+        id: resolve
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@main
+        with:
+          command: resolve
+          data-file: ${{ inputs.data-file }}
+          ecr-repository: ${{ inputs.ecr-repository }}
+          aws-region: ${{ inputs.aws-region }}
+          role-arn: ${{ inputs.role-arn }}
+          branch: ${{ inputs.branch }}
+          exclude-versions: ${{ inputs.exclude-versions }}
+          released-version: ${{ inputs.released-version }}
+
+  verify:
+    name: verify
+    needs: [resolve]
+    if: ${{ needs.resolve.outputs.changed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the ring
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch }}
+          persist-credentials: false
+      - name: Validate the inputs and the ring
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@main
+        with:
+          command: validate
+          checks: ring,data,registry
+          data-file: ${{ inputs.data-file }}
+          branch: ${{ inputs.branch }}
+          registry-role-arn: ${{ inputs.registry-role-arn }}
+          codeartifact-domain: ${{ inputs.codeartifact-domain }}
+          codeartifact-domain-owner: ${{ inputs.codeartifact-domain-owner }}
+          codeartifact-repository: ${{ inputs.codeartifact-repository }}
+          registry-scope: ${{ inputs.registry-scope }}
+      # The toolchain of the consumer: immutable install, with the optional READ-ONLY login to the registry (the only reason this job holds id-token).
+      - name: Set up the project
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/setup-project@main
+        with:
+          package-manager: ${{ inputs.package-manager }}
+          node-version: ${{ inputs.node-version }}
+          node-version-file: ${{ inputs.node-version-file }}
+          install-dirs: ${{ inputs.install-dirs }}
+          registry-role-arn: ${{ inputs.registry-role-arn }}
+          codeartifact-domain: ${{ inputs.codeartifact-domain }}
+          codeartifact-domain-owner: ${{ inputs.codeartifact-domain-owner }}
+          codeartifact-repository: ${{ inputs.codeartifact-repository }}
+          registry-scope: ${{ inputs.registry-scope }}
+          aws-region: ${{ inputs.aws-region }}
+      - name: Write the new pin
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@main
+        with:
+          command: rewrite
+          data-file: ${{ inputs.data-file }}
+          version: ${{ needs.resolve.outputs.version }}
+          digest: ${{ needs.resolve.outputs.digest }}
+      # The command of the consumer runs here and nowhere else (gate EP-NOCALLERCODE). Nothing is committed from this job.
+      - name: Run the gate of the consumer on the new pin
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@main
+        with:
+          command: verify
+          data-file: ${{ inputs.data-file }}
+          branch: ${{ inputs.branch }}
+          verify-command: ${{ inputs.verify-command }}
+
+  commit:
+    name: commit
+    needs: [resolve, verify]
+    # `!cancelled()` is what lets this job evaluate its condition when verify was SKIPPED (nothing changed: it only reconciles the deploy).
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && (needs.verify.result == 'success' || (needs.verify.result == 'skipped' && needs.resolve.outputs.changed == 'false')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    # The only job that serializes: two syncs on the same ring (the notification and the reconciler) never commit at once. A pending run replaced by a newer one
+    # is shown as cancelled: the newer one resolves the same latest.
+    concurrency:
+      group: engine-sync-${{ github.repository }}-${{ inputs.branch }}
+      cancel-in-progress: false
+    outputs:
+      deploy-url: ${{ steps.dispatch.outputs.deploy-url }}
+    steps:
+      - name: Check out the ring
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch }}
+      - name: Validate the inputs and the ring
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@main
+        with:
+          command: validate
+          checks: ring,data,deploy,released
+          data-file: ${{ inputs.data-file }}
+          branch: ${{ inputs.branch }}
+          deploy-workflow: ${{ inputs.deploy-workflow }}
+          released-version: ${{ inputs.released-version }}
+      - name: Commit the new pin
+        id: commit
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@main
+        with:
+          command: commit
+          data-file: ${{ inputs.data-file }}
+          branch: ${{ inputs.branch }}
+          released-version: ${{ inputs.released-version }}
+          version: ${{ needs.resolve.outputs.version }}
+          digest: ${{ needs.resolve.outputs.digest }}
+          previous-version: ${{ needs.resolve.outputs.previous-version }}
+          token: ${{ github.token }}
+      - name: Dispatch the deploy
+        id: dispatch
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@main
+        with:
+          command: dispatch
+          branch: ${{ inputs.branch }}
+          deploy-workflow: ${{ inputs.deploy-workflow }}
+          committed: ${{ steps.commit.outputs.committed }}
+          token: ${{ github.token }}

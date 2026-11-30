@@ -1,0 +1,42 @@
+name: engine-notify
+description: Steps of lego-engine-notify - validate the registry of consumers (before any token exists) and dispatch the workflow of every consumer with the token of a GitHub App.
+inputs:
+  command:
+    description: validate or dispatch.
+    required: true
+  consumers-file:
+    description: Path of the registry of consumers, relative to the checkout.
+    required: true
+  released-version:
+    description: The version that was released (X.Y.Z). Informational - the consumer reads the real one from ECR.
+    required: true
+  token:
+    description: Token of the GitHub App, minted by the workflow in the previous step. Only the dispatch command receives it.
+    required: false
+    default: ""
+outputs:
+  owner:
+    description: Owner of the repositories of the registry (the owner of the producer).
+    value: ${{ steps.run.outputs.owner }}
+  repositories:
+    description: Names of the repositories of the registry, one per line (the repositories input of the token minting step).
+    value: ${{ steps.run.outputs.repositories }}
+  notified:
+    description: JSON array of the repositories that were notified.
+    value: ${{ steps.run.outputs.notified }}
+runs:
+  using: composite
+  steps:
+    - name: Run the step
+      id: run
+      shell: bash
+      env:
+        SCRIPTS: ${{ github.action_path }}/../../../scripts
+        COMMAND: ${{ inputs.command }}
+        INPUT_CONSUMERS_FILE: ${{ inputs.consumers-file }}
+        INPUT_RELEASED_VERSION: ${{ inputs.released-version }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        case "$COMMAND" in validate | dispatch) ;; *) echo "::error::engine-notify: unknown command '$COMMAND'" >&2; exit 1 ;; esac
+        "$SCRIPTS/engine-notify.sh" "$COMMAND"

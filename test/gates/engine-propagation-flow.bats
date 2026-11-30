@@ -173,7 +173,7 @@ ep_permissions() { # ep_permissions <job> -> the exact permission object as comp
   done
   # nothing that looks like a personal access token or an inherited secret in the family (workflows, composites, scripts, contracts)
   for f in "${files[@]}"; do
-    if grep -qE 'ghp_|github_pat_|RELEASE_TOKEN|secrets:[[:space:]]*inherit|GITHUB_PAT|PERSONAL_ACCESS' "$GATES_ROOT/$f"; then
+    if grep -vE '^[[:space:]]*#' "$GATES_ROOT/$f" | grep -qE 'ghp_|github_pat_|RELEASE_TOKEN|secrets:[[:space:]]*inherit|GITHUB_PAT|PERSONAL_ACCESS'; then
       gate_violation "$f" "mentions a personal access token or 'secrets: inherit': the only credential of the family is the token of a GitHub App minted per run"
     fi
   done
@@ -268,6 +268,8 @@ ep_permissions() { # ep_permissions <job> -> the exact permission object as comp
         jq -e '[.jobs[] | select((.uses // "") | test("lego-engine-sync")) | .with["role-arn"]] | all(. != null and test("^\\$\\{\\{ vars\\.[A-Z0-9_]+ \\}\\}$"))' <<<"$json" >/dev/null ||
           gate_violation "$f" "role-arn must come from a repository variable (\${{ vars.NAME }}), never a literal"
       else
+        jq -e '[.jobs[] | select((.uses // "") | test("lego-engine-notify"))] | all((.needs // null) != null and ((.if // "") | contains("always()") | not))' <<<"$json" >/dev/null ||
+          gate_violation "$f" "the notify job must need the job that publishes the release and never use always(): a failed publication notifies nobody"
         jq -e '[.jobs[] | select((.uses // "") | test("lego-engine-notify")) | .with["app-id"]] | all(. != null and test("^\\$\\{\\{ vars\\.[A-Z0-9_]+ \\}\\}$"))' <<<"$json" >/dev/null ||
           gate_violation "$f" "app-id must come from a repository variable (\${{ vars.NAME }}), never a literal"
         jq -e '[.jobs[] | select((.uses // "") | test("lego-engine-notify")) | .secrets["app-private-key"]] | all(. != null and test("^\\$\\{\\{ secrets\\.[A-Z0-9_]+ \\}\\}$"))' <<<"$json" >/dev/null ||

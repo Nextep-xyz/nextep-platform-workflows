@@ -1,0 +1,73 @@
+# Contract of .github/workflows/lego-engine-sync.yml - machine-readable source of truth (gate G12).
+# The file name and the job names (`resolve`, `verify`, `commit`) are IRREVERSIBLE: the file name and the tag of this workflow end up in the trust policy of
+# the read-only role (job_workflow_ref) and the job names in the required checks of every consumer. Changing a job name, an input name or an output name is a
+# MAJOR version. Design and guards: docs/specs/propagacion-de-releases/SPEC.md.
+# No secret on purpose: the role is assumed through OIDC, the commit and the dispatch use the token of the run. `branch` and `verify-command` have NO default:
+# the ring is explicit and there is no "no gate".
+workflow: lego-engine-sync
+inputs:
+  data-file:
+    type: string
+    required: true
+  ecr-repository:
+    type: string
+    required: true
+  role-arn:
+    type: string
+    required: true
+  branch:
+    type: string
+    required: true
+  verify-command:
+    type: string
+    required: true
+  aws-region:
+    type: string
+    default: "us-east-2"
+  exclude-versions:
+    type: string
+    default: "[]"
+  deploy-workflow:
+    type: string
+    default: "ci.yml"
+  released-version:
+    type: string
+    default: ""
+  package-manager:
+    type: string
+    default: "pnpm"
+  node-version:
+    type: string
+    default: "22"
+  node-version-file:
+    type: string
+    default: ""
+  install-dirs:
+    type: string
+    default: "."
+  registry-role-arn:
+    type: string
+    default: ""
+  codeartifact-domain:
+    type: string
+    default: ""
+  codeartifact-domain-owner:
+    type: string
+    default: ""
+  codeartifact-repository:
+    type: string
+    default: ""
+  registry-scope:
+    type: string
+    default: ""
+secrets: {}
+outputs:
+  decision: {}
+  previous-version: {}
+  version: {}
+  digest: {}
+  deploy-url: {}
+jobs:
+  - resolve
+  - verify
+  - commit

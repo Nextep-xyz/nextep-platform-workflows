@@ -224,7 +224,7 @@ setup() {
   grep -q 'commit .*-m chore: Bump the engine to 0.2.0' "$FAKE_LOG"
   grep -q "$(dig b)" "$FAKE_LOG"
   grep -q '0.1.1' "$FAKE_LOG"
-  grep -q 'https://github.example/example-org/consumer-a/actions/runs/42' "$FAKE_LOG"
+  grep -q 'https://git.example.com/example-org/consumer-a/actions/runs/42' "$FAKE_LOG"
   grep -q 'core.hooksPath=/dev/null' "$FAKE_LOG"
   [ "$(out committed)" = true ]
 }
@@ -310,7 +310,7 @@ setup() {
     read -r st concl want <<<"$case"
     [[ $concl != - ]] || concl=""
     : >"$FAKE_LOG"
-    printf '[{"status":"%s","conclusion":"%s","url":"https://github.example/x/runs/1"}]' "$st" "$concl" >"$BATS_TEST_TMPDIR/runs.json"
+    printf '[{"status":"%s","conclusion":"%s","url":"https://git.example.com/x/runs/1"}]' "$st" "$concl" >"$BATS_TEST_TMPDIR/runs.json"
     FAKE_GH_RUNS_JSON="$BATS_TEST_TMPDIR/runs.json" COMMITTED=false run "$SCRIPTS/engine-sync.sh" dispatch
     [ "$status" -eq 0 ]
     [ "$(grep -c '^gh workflow run' "$FAKE_LOG")" -eq "$want" ] || { echo "case '$case': $(cat "$FAKE_LOG")"; return 1; }

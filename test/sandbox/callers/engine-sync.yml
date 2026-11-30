@@ -1,0 +1,34 @@
+# Fictional caller (project "shop", a repository that CONSUMES a shared engine published by another repository of the same organization). It keeps the pin of the
+# engine (a version and a digest in a data file) at the latest version in ECR on ONE ring (`develop`) and redeploys it. Two ways to wake it up: a
+# workflow_dispatch (the notification of the producer, lego-engine-notify) and a schedule (the reconciler, in case the notification was lost).
+# Pin the reusable by an EXACT tag: the read-only role trusts job_workflow_ref at that tag (docs/iam/engine-sync-read-trust-policy.example.json).
+# The ceiling of permissions is what the three jobs of the reusable need together; each job holds only its own part (gate EP-PERM). The ring is explicit: `branch`
+# has no default. The role and the registry values come from repository variables, never literals. `ci.yml` is the deploy workflow of the repository and accepts workflow_dispatch.
+name: engine-sync
+on:
+  workflow_dispatch:
+    inputs:
+      released-version:
+        description: "Informational: the version the producer released"
+        required: false
+  schedule:
+    - cron: "17 14 * * *"
+permissions: { id-token: write, contents: write, actions: write }
+jobs:
+  sync:
+    uses: example-org/nextep-platform-workflows/.github/workflows/lego-engine-sync.yml@v2.2.0
+    with:
+      data-file: infra/lib/config/engine.ts
+      ecr-repository: example-engine
+      role-arn: ${{ vars.AWS_ROLE_ARN_ENGINE_READ }}
+      branch: develop
+      verify-command: make infra-test
+      deploy-workflow: ci.yml
+      exclude-versions: "[]"
+      released-version: ${{ inputs.released-version }}
+      install-dirs: infra
+      registry-role-arn: ${{ vars.REGISTRY_ROLE_ARN }}
+      codeartifact-domain: ${{ vars.CODEARTIFACT_DOMAIN }}
+      codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
+      codeartifact-repository: ${{ vars.CODEARTIFACT_REPOSITORY }}
+      registry-scope: "@example"

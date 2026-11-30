@@ -212,7 +212,7 @@ jobs:
   sync:
     uses: example-org/nextep-platform-workflows/.github/workflows/lego-engine-sync.yml@main
     with:
-      role-arn: arn:aws:iam::000000000000:role/literal
+      role-arn: arn:aws:iam::<ACCOUNT>:role/literal
     secrets: inherit
 YAML
   red engine-propagation-flow.bats "engine-sync-bad.yml: the workflow lego-engine-sync must be pinned by an EXACT tag"
@@ -222,6 +222,28 @@ YAML
   [[ "$output" == *"engine-sync-bad.yml: the caller of lego-engine-sync must fire on workflow_dispatch"* ]]
   [[ "$output" == *"engine-sync-bad.yml: the caller of lego-engine-sync must name the branch"* ]]
   [[ "$output" == *"engine-sync-bad.yml: role-arn must come from a repository variable"* ]]
+}
+
+@test "EP-CALLER red: a notify caller that does not need the publishing job, uses always(), or has a literal App id and key is named" {
+  printf 'on: { workflow_call: {} }\njobs: { notify: { runs-on: ubuntu-latest, permissions: { contents: read }, steps: [{ run: echo }] } }\n' >"$NOTIFY"
+  cat >"$FX/test/sandbox/callers/engine-notify-bad.yml" <<'YAML'
+on:
+  push:
+    tags: ["v*"]
+permissions: { contents: read }
+jobs:
+  notify:
+    if: ${{ always() }}
+    permissions: { contents: read }
+    uses: example-org/nextep-platform-workflows/.github/workflows/lego-engine-notify.yml@v2.2.0
+    with:
+      app-id: "12345"
+    secrets:
+      app-private-key: literal-key
+YAML
+  red engine-propagation-flow.bats "engine-notify-bad.yml: the notify job must need the job that publishes the release and never use always()"
+  [[ "$output" == *"engine-notify-bad.yml: app-id must come from a repository variable"* ]]
+  [[ "$output" == *"engine-notify-bad.yml: app-private-key must come from a repository secret"* ]]
 }
 
 @test "G2 red (engine amendment): an id-token in a job outside resolve and verify, a verify that assumes a role, actions: write outside commit and a commit with extra permissions are named" {

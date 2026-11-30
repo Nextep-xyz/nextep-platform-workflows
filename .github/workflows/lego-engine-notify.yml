@@ -1,0 +1,74 @@
+# Reusable workflow: wakes up the repositories that CONSUME a shared component when the repository that produces it publishes a new version. The caller is the
+# producer (typically after the job that published the image) and the consumers are the ones listed in a registry file of the producer. The notification is
+# only an alarm clock: each consumer resolves the real version itself (lego-engine-sync) and nothing here carries a version or a digest it could trust.
+# Contract: contracts/lego-engine-notify.contract.yml (gate G12). The file name and the job name are IRREVERSIBLE (they end up in the callers and in the
+# required checks of every producer). Design, guards and the manual steps of a person (the GitHub App, the tag ruleset): docs/specs/propagacion-de-releases/SPEC.md.
+# The only credential is the private key of a GitHub App (secret `app-private-key`): a token is minted per run, limited to the owner and the repositories of the
+# registry, with the single permission Actions: write, and revoked when the job ends. No PAT, no cloud, no telemetry.
+name: lego-engine-notify
+
+on:
+  workflow_call:
+    inputs:
+      consumers-file:
+        description: "Registry of consumers, a YAML file of the producer: a `consumers:` list of {repo: <owner>/<name>, workflow: <file>, ref: <branch>}. At least one entry; every repo of the producer's own organization."
+        type: string
+        required: true
+      app-id:
+        description: "Id of the GitHub App that dispatches the workflows of the consumers. Pass it from a repository variable (vars.<NAME>), never a literal."
+        type: string
+        required: true
+      released-version:
+        description: "The version that was published (X.Y.Z). Informational: it names the run of the consumer, which reads the real version from the registry of images."
+        type: string
+        required: true
+    secrets:
+      app-private-key:
+        description: "Private key of that GitHub App. Pass it from a repository secret by name, never by inheriting all the secrets of the caller."
+        required: true
+    outputs:
+      notified:
+        description: "JSON array with the repositories that were notified."
+        value: ${{ jobs.notify.outputs.notified }}
+
+jobs:
+  notify:
+    name: notify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      notified: ${{ steps.dispatch.outputs.notified }}
+    steps:
+      - name: Check out the producer repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The registry is validated BEFORE any token exists: another organization, a duplicate, a bad ref or an empty list fails here, and what it names is
+      # all the token will ever be able to reach (gate EP-TOKEN).
+      - name: Validate the registry of consumers
+        id: registry
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-notify@main
+        with:
+          command: validate
+          consumers-file: ${{ inputs.consumers-file }}
+          released-version: ${{ inputs.released-version }}
+      # The App key feeds ONLY this step. The token it mints can dispatch workflows (Actions: write) in the repositories of the registry and nothing else.
+      - name: Mint the token of the dispatch
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ inputs.app-id }}
+          private-key: ${{ secrets.app-private-key }}
+          owner: ${{ steps.registry.outputs.owner }}
+          repositories: ${{ steps.registry.outputs.repositories }}
+          permission-actions: write
+      - name: Wake up the consumers
+        id: dispatch
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-notify@main
+        with:
+          command: dispatch
+          consumers-file: ${{ inputs.consumers-file }}
+          released-version: ${{ inputs.released-version }}
+          token: ${{ steps.app-token.outputs.token }}

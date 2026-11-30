@@ -1,0 +1,148 @@
+name: engine-sync
+description: Steps of lego-engine-sync - validate, resolve the latest version in ECR, rewrite the pin, run the verify command of the consumer, commit it to one branch and dispatch the deploy. One command per step.
+inputs:
+  command:
+    description: validate, resolve, rewrite, verify, commit or dispatch.
+    required: true
+  checks:
+    description: Scopes of the validate command (comma list of ring,data,source,deploy,registry,released). Empty means all of them.
+    required: false
+    default: ""
+  data-file:
+    description: Data file of the consumer that holds the pin (version and digest).
+    required: false
+    default: ""
+  ecr-repository:
+    description: Literal name of the ECR repository of the engine.
+    required: false
+    default: ""
+  aws-region:
+    description: AWS region.
+    required: false
+    default: ""
+  role-arn:
+    description: Read-only role. Only validated here - the aws-oidc step assumes it.
+    required: false
+    default: ""
+  branch:
+    description: The ring that is synchronized.
+    required: false
+    default: ""
+  verify-command:
+    description: Command of the consumer that validates the new pin. Only the verify command receives it.
+    required: false
+    default: ""
+  exclude-versions:
+    description: JSON array of versions to skip.
+    required: false
+    default: "[]"
+  deploy-workflow:
+    description: Workflow file of the consumer that deploys.
+    required: false
+    default: ""
+  released-version:
+    description: Informational version of the release that woke the sync up.
+    required: false
+    default: ""
+  registry-role-arn:
+    description: Only validated here (all or nothing with the next four) - setup-project uses it.
+    required: false
+    default: ""
+  codeartifact-domain:
+    description: See registry-role-arn.
+    required: false
+    default: ""
+  codeartifact-domain-owner:
+    description: See registry-role-arn.
+    required: false
+    default: ""
+  codeartifact-repository:
+    description: See registry-role-arn.
+    required: false
+    default: ""
+  registry-scope:
+    description: See registry-role-arn.
+    required: false
+    default: ""
+  version:
+    description: Version decided by resolve (output of the resolve step). Needed by rewrite and commit.
+    required: false
+    default: ""
+  digest:
+    description: Digest decided by resolve. Needed by rewrite and commit.
+    required: false
+    default: ""
+  previous-version:
+    description: Version the data file held before (commit message).
+    required: false
+    default: ""
+  committed:
+    description: Output of the commit step (true or false). Needed by dispatch.
+    required: false
+    default: ""
+  token:
+    description: Token of the run, for commit and dispatch only. The verify step never receives it.
+    required: false
+    default: ""
+outputs:
+  decision:
+    description: noop, bumped, held or refused-downgrade (resolve).
+    value: ${{ steps.run.outputs.decision }}
+  changed:
+    description: true when the pin has to change (resolve).
+    value: ${{ steps.run.outputs.changed }}
+  previous-version:
+    description: Version the data file held (resolve).
+    value: ${{ steps.run.outputs.previous-version }}
+  version:
+    description: Version resolved in ECR (resolve).
+    value: ${{ steps.run.outputs.version }}
+  digest:
+    description: Digest of that version, read from ECR (resolve).
+    value: ${{ steps.run.outputs.digest }}
+  held-versions:
+    description: Versions above the resolved one that the caller excluded (resolve).
+    value: ${{ steps.run.outputs.held-versions }}
+  committed:
+    description: true when a commit was pushed (commit).
+    value: ${{ steps.run.outputs.committed }}
+  deploy-url:
+    description: Workflow of the deploy that was dispatched, empty when none (dispatch).
+    value: ${{ steps.run.outputs.deploy-url }}
+runs:
+  using: composite
+  steps:
+    - name: Run the step
+      id: run
+      shell: bash
+      env:
+        SCRIPTS: ${{ github.action_path }}/../../../scripts
+        COMMAND: ${{ inputs.command }}
+        CHECKS: ${{ inputs.checks }}
+        INPUT_DATA_FILE: ${{ inputs.data-file }}
+        INPUT_ECR_REPOSITORY: ${{ inputs.ecr-repository }}
+        INPUT_AWS_REGION: ${{ inputs.aws-region }}
+        INPUT_ROLE_ARN: ${{ inputs.role-arn }}
+        INPUT_BRANCH: ${{ inputs.branch }}
+        INPUT_VERIFY_COMMAND: ${{ inputs.verify-command }}
+        INPUT_EXCLUDE_VERSIONS: ${{ inputs.exclude-versions }}
+        INPUT_DEPLOY_WORKFLOW: ${{ inputs.deploy-workflow }}
+        INPUT_RELEASED_VERSION: ${{ inputs.released-version }}
+        INPUT_REGISTRY_ROLE_ARN: ${{ inputs.registry-role-arn }}
+        INPUT_CODEARTIFACT_DOMAIN: ${{ inputs.codeartifact-domain }}
+        INPUT_CODEARTIFACT_DOMAIN_OWNER: ${{ inputs.codeartifact-domain-owner }}
+        INPUT_CODEARTIFACT_REPOSITORY: ${{ inputs.codeartifact-repository }}
+        INPUT_REGISTRY_SCOPE: ${{ inputs.registry-scope }}
+        VERSION: ${{ inputs.version }}
+        DIGEST: ${{ inputs.digest }}
+        PREVIOUS_VERSION: ${{ inputs.previous-version }}
+        COMMITTED: ${{ inputs.committed }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        case "$COMMAND" in validate | resolve | rewrite | verify | commit | dispatch) ;; *) echo "::error::engine-sync: unknown command '$COMMAND'" >&2; exit 1 ;; esac
+        if [[ $COMMAND == validate ]]; then
+          "$SCRIPTS/engine-sync.sh" validate ${CHECKS:+"$CHECKS"}
+        else
+          "$SCRIPTS/engine-sync.sh" "$COMMAND"
+        fi

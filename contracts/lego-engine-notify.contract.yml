@@ -1,0 +1,23 @@
+# Contract of .github/workflows/lego-engine-notify.yml - machine-readable source of truth (gate G12).
+# The file name and the job name (`notify`) are IRREVERSIBLE: they end up in the callers of every producer and in its required checks. Changing a job
+# name, an input name, an output name or the secret is a MAJOR version. Design and guards: docs/specs/propagacion-de-releases/SPEC.md.
+# The ONLY secret is the private key of a GitHub App (required): the reusable mints a token per run that can only dispatch the workflows of the repositories
+# listed in the registry (gate EP-TOKEN). There is no PAT and no input that looks like a credential.
+workflow: lego-engine-notify
+inputs:
+  consumers-file:
+    type: string
+    required: true
+  app-id:
+    type: string
+    required: true
+  released-version:
+    type: string
+    required: true
+secrets:
+  app-private-key:
+    required: true
+outputs:
+  notified: {}
+jobs:
+  - notify

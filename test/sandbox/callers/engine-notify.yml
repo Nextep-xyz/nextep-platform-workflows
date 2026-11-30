@@ -1,0 +1,27 @@
+# Fictional caller (project "shop", the repository that PRODUCES a shared engine). After the job that publishes the image (lego-aws-image-publish, which emits
+# the version) it wakes up the consumers listed in `consumers.yml`. It `needs` the publishing job and never uses `always()`: a failed publication notifies nobody.
+# A failure of the notification does not undo the release (the image is already in the registry): the run goes red and the reconciler of each consumer covers the gap.
+# The App id comes from a repository variable and the private key from a repository secret, both by name, never literals and never `secrets: inherit`.
+# Pin both reusables by an EXACT tag. The notify job holds only `contents: read` (narrower than the ceiling the publishing job needs).
+name: release-engine
+on:
+  push:
+    tags: ["v*"]
+permissions: { id-token: write, contents: read }
+jobs:
+  publish-image:
+    uses: example-org/nextep-platform-workflows/.github/workflows/lego-aws-image-publish.yml@v1.6.0
+    with:
+      project: shop
+      ecr-repository: example-engine
+      role-arn: ${{ vars.AWS_ROLE_ARN_IMAGE_PUBLISH }}
+  notify:
+    needs: [publish-image]
+    permissions: { contents: read }
+    uses: example-org/nextep-platform-workflows/.github/workflows/lego-engine-notify.yml@v2.2.0
+    with:
+      consumers-file: consumers.yml
+      app-id: ${{ vars.ENGINE_NOTIFY_APP_ID }}
+      released-version: ${{ needs.publish-image.outputs.version }}
+    secrets:
+      app-private-key: ${{ secrets.ENGINE_NOTIFY_APP_PRIVATE_KEY }}
