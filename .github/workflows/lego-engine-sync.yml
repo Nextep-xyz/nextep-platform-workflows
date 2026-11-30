@@ -132,7 +132,7 @@ jobs:
           persist-credentials: false
       # Everything is checked BEFORE the role is assumed: an empty or wrong branch, a data file that does not exist, a literal role or a bad list fails here.
       - name: Validate the inputs and the ring
-        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@main
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@ebdc55cde2f4454bae592abdf1a53842d3cf3e6f
         with:
           command: validate
           checks: ring,data,source,released
@@ -144,13 +144,13 @@ jobs:
           exclude-versions: ${{ inputs.exclude-versions }}
           released-version: ${{ inputs.released-version }}
       - name: Assume the read-only role
-        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/aws-oidc@main
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/aws-oidc@ebdc55cde2f4454bae592abdf1a53842d3cf3e6f
         with:
           role-arn: ${{ inputs.role-arn }}
           aws-region: ${{ inputs.aws-region }}
       - name: Resolve the latest version
         id: resolve
-        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@main
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@ebdc55cde2f4454bae592abdf1a53842d3cf3e6f
         with:
           command: resolve
           data-file: ${{ inputs.data-file }}
@@ -177,7 +177,7 @@ jobs:
           ref: ${{ inputs.branch }}
           persist-credentials: false
       - name: Validate the inputs and the ring
-        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@main
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@ebdc55cde2f4454bae592abdf1a53842d3cf3e6f
         with:
           command: validate
           checks: ring,data,registry,toolchain
@@ -191,7 +191,7 @@ jobs:
           registry-scope: ${{ inputs.registry-scope }}
       # The toolchain of the consumer: immutable install, with the optional READ-ONLY login to the registry (the only reason this job holds id-token).
       - name: Set up the project
-        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/setup-project@main
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/setup-project@ebdc55cde2f4454bae592abdf1a53842d3cf3e6f
         with:
           package-manager: ${{ inputs.package-manager }}
           pnpm-version: ${{ inputs.pnpm-version }}
@@ -205,7 +205,7 @@ jobs:
           registry-scope: ${{ inputs.registry-scope }}
           aws-region: ${{ inputs.aws-region }}
       - name: Write the new pin
-        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@main
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@ebdc55cde2f4454bae592abdf1a53842d3cf3e6f
         with:
           command: rewrite
           data-file: ${{ inputs.data-file }}
@@ -213,7 +213,7 @@ jobs:
           digest: ${{ needs.resolve.outputs.digest }}
       # The command of the consumer runs here and nowhere else (gate EP-NOCALLERCODE). Nothing is committed from this job.
       - name: Run the gate of the consumer on the new pin
-        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@main
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@ebdc55cde2f4454bae592abdf1a53842d3cf3e6f
         with:
           command: verify
           data-file: ${{ inputs.data-file }}
@@ -243,7 +243,7 @@ jobs:
         with:
           ref: ${{ inputs.branch }}
       - name: Validate the inputs and the ring
-        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@main
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@ebdc55cde2f4454bae592abdf1a53842d3cf3e6f
         with:
           command: validate
           checks: ring,data,deploy,released
@@ -253,7 +253,7 @@ jobs:
           released-version: ${{ inputs.released-version }}
       - name: Commit the new pin
         id: commit
-        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@main
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@ebdc55cde2f4454bae592abdf1a53842d3cf3e6f
         with:
           command: commit
           data-file: ${{ inputs.data-file }}
@@ -265,7 +265,7 @@ jobs:
           token: ${{ github.token }}
       - name: Dispatch the deploy
         id: dispatch
-        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@main
+        uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@ebdc55cde2f4454bae592abdf1a53842d3cf3e6f
         with:
           command: dispatch
           branch: ${{ inputs.branch }}
