@@ -678,6 +678,8 @@ consumer: engine-sync.yml (workflow_dispatch, plus a daily schedule) -> lego-eng
 
 A consumer with a frozen audit window does **not** do 5 and 6.
 
+**A consumer whose root is not Node** (for example a Python repository whose `package.json` lives in `infra/` and has no `packageManager` field) must pass `pnpm-version` in the caller, next to `install-dirs`: `pnpm-version: "10.0.0"`. Empty means "the `packageManager` field of the `package.json` of the **root**", which such a repository does not have, so without it the `verify` job fails in `setup-project` before the gate of the consumer runs (the input exists since `v2.3.0`; `v2.2.0` omitted it). The value is numeric (`10`, `10.4` or `10.4.1`); a tag such as `latest`, a range, a URL or a package spec is refused up front with `input 'pnpm-version' must be empty … or a numeric pnpm version`. The same rule applies to `lego-aws-cicd` and `lego-aws-environment-deploy`.
+
 If `verify-command` needs private packages, pass the five `registry-*`/`codeartifact-*` inputs (all or none, from `vars`) and list `lego-engine-sync.yml` in the trust policy of the **registry-read** role (`docs/iam/README.md`). The `verify` job holds `id-token` only for that login.
 
 ### 13.3 Adopting it as a producer
@@ -720,6 +722,8 @@ One commit in the consumer that (a) reverts the data file to the good version an
 | `no candidate version in ECR repository` | No image has a tag that is exactly `X.Y.Z` (or all are excluded) | Check the tags and `exclude-versions` |
 | `refused downgrade: the latest version in ECR (…) is lower than the current one (…)` | The pin is ahead of ECR | Decide by hand (§13.4); the run touched nothing |
 | `data-file '…': expected exactly one "version: …" value, found N` | The file does not meet the contract | Leave one line per value |
+| `input 'pnpm-version' must be empty (the packageManager field of package.json) or a numeric pnpm version` | The caller passed a tag, a range, a URL or a package spec | Pass `10`, `10.4` or `10.4.1`; nothing was installed |
+| `No pnpm version is specified` (from `pnpm/action-setup`, in `verify`) | Root without `packageManager` and no `pnpm-version` in the caller (a Python-root consumer on `v2.2.0`) | Pass `pnpm-version` and pin `v2.3.0` or later |
 | `'verify-command' failed` | The gate of the consumer is red on the new pin | Nothing was committed; fix the consumer or exclude the version |
 | `could not read the images of '…' from ECR` | Permissions, region or outage (the cause is shown without ARNs or accounts) | Check the role policy and its trust policy |
 | `could not push the commit to '…'` | The branch moved, or it is protected | Re-run; with branch protection the bot needs a bypass (a pull request flow is another spec) |
