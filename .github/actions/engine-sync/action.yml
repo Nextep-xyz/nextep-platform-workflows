@@ -5,7 +5,7 @@ inputs:
     description: validate, resolve, rewrite, verify, commit or dispatch.
     required: true
   checks:
-    description: Scopes of the validate command (comma list of ring,data,source,deploy,registry,released). Empty means all of them.
+    description: Scopes of the validate command (comma list of ring,data,source,deploy,registry,released,toolchain). Empty means all of them.
     required: false
     default: ""
   data-file:
@@ -62,6 +62,10 @@ inputs:
     default: ""
   registry-scope:
     description: See registry-role-arn.
+    required: false
+    default: ""
+  pnpm-version:
+    description: Only validated here (empty or a numeric pnpm version) - setup-project uses it.
     required: false
     default: ""
   version:
@@ -133,6 +137,7 @@ runs:
         INPUT_CODEARTIFACT_DOMAIN_OWNER: ${{ inputs.codeartifact-domain-owner }}
         INPUT_CODEARTIFACT_REPOSITORY: ${{ inputs.codeartifact-repository }}
         INPUT_REGISTRY_SCOPE: ${{ inputs.registry-scope }}
+        INPUT_PNPM_VERSION: ${{ inputs.pnpm-version }}
         VERSION: ${{ inputs.version }}
         DIGEST: ${{ inputs.digest }}
         PREVIOUS_VERSION: ${{ inputs.previous-version }}

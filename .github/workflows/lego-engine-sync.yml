@@ -56,6 +56,10 @@ on:
         description: "npm or pnpm, for the toolchain of the verify job."
         type: string
         default: "pnpm"
+      pnpm-version:
+        description: "pnpm version. Empty means the packageManager field of package.json."
+        type: string
+        default: ""
       node-version:
         description: "Node version of the verify job (ignored when node-version-file is set)."
         type: string
@@ -176,9 +180,10 @@ jobs:
         uses: Nextep-xyz/nextep-platform-workflows/.github/actions/engine-sync@main
         with:
           command: validate
-          checks: ring,data,registry
+          checks: ring,data,registry,toolchain
           data-file: ${{ inputs.data-file }}
           branch: ${{ inputs.branch }}
+          pnpm-version: ${{ inputs.pnpm-version }}
           registry-role-arn: ${{ inputs.registry-role-arn }}
           codeartifact-domain: ${{ inputs.codeartifact-domain }}
           codeartifact-domain-owner: ${{ inputs.codeartifact-domain-owner }}
@@ -189,6 +194,7 @@ jobs:
         uses: Nextep-xyz/nextep-platform-workflows/.github/actions/setup-project@main
         with:
           package-manager: ${{ inputs.package-manager }}
+          pnpm-version: ${{ inputs.pnpm-version }}
           node-version: ${{ inputs.node-version }}
           node-version-file: ${{ inputs.node-version-file }}
           install-dirs: ${{ inputs.install-dirs }}

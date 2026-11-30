@@ -35,6 +35,9 @@ check_root_kinds() {
     [[ -z $problem ]] || err "$problem"
   done < <(root_kinds_problems "$(val root-kinds)")
 }
+# pnpm-version (optional): one rule for every workflow that sets a project up (lego-aws-cicd, lego-aws-environment-deploy, lego-engine-sync).
+# shellcheck source=lib/toolchain.sh
+source "$here/lib/toolchain.sh"
 report_errors() {
   local e
   if ((${#errs[@]} > 0)); then
@@ -65,6 +68,9 @@ run_deploy="$(val run-deploy)"
 case "$environment" in dev | stg | prod) ;; *) err "input 'environment' must be dev, stg or prod (got '$environment')" ;; esac
 case "$compute" in lambda | ecs | static) ;; *) err "input 'compute' must be lambda, ecs or static (got '$compute')" ;; esac
 case "$(val package-manager)" in npm | pnpm) ;; *) err "input 'package-manager' must be npm or pnpm (got '$(val package-manager)')" ;; esac
+while IFS= read -r problem; do
+  [[ -z $problem ]] || err "$problem"
+done < <(pnpm_version_problem "$(val pnpm-version)")
 case "$(val db-ssl-mode)" in verify-full | require) ;; *) err "input 'db-ssl-mode' must be verify-full or require, never anything weaker (got '$(val db-ssl-mode)')" ;; esac
 [[ "$(val db-port)" =~ ^[0-9]{1,5}$ ]] || err "input 'db-port' must be a port number (got '$(val db-port)')"
 [[ "$(val migration-timeout-minutes)" =~ ^[0-9]{1,3}$ ]] || err "input 'migration-timeout-minutes' must be a number of minutes (got '$(val migration-timeout-minutes)')"

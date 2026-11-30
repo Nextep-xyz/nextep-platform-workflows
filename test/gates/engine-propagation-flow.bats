@@ -8,7 +8,9 @@
 #   EP-TOKEN         the App key feeds only the step that mints the token; the token feeds only the dispatch; nothing that looks like a PAT, anywhere;
 #   EP-NOSECRET      notify declares exactly `app-private-key` (required); sync declares no secret;
 #   EP-NOREWRITE     the scripts never force-push, delete, tag or release;
-#   EP-CALLER        the sandbox callers pin the reusable by an exact tag, grant the permissions of the callee's ceiling and pass nothing inherited.
+#   EP-TOOLCHAIN     pnpm-version (Q10) is declared like the deploy workflows declare it, in workflow and contract, and reaches only the setup-project steps;
+#   EP-CALLER        the sandbox callers pin the reusable by an exact tag, grant the permissions of the callee's ceiling, pass nothing inherited and
+#                    stay in parity with the contract (no input it does not declare, every required one present).
 
 load 'lib/gates'
 
@@ -232,10 +234,71 @@ ep_permissions() { # ep_permissions <job> -> the exact permission object as comp
   gate_finish EP-NOREWRITE
 }
 
+# the shape of the input pnpm-version as a workflow declares it (type, default, description) or `null` when it does not declare it
+EP_PNPM_SHAPE='.on.workflow_call.inputs["pnpm-version"] // null | if . == null then null else {type, default, description} end'
+
+@test "EP-TOOLCHAIN: pnpm-version is declared in the engine workflow and its contract exactly as the deploy workflows declare it, and the only thing that receives it is setup-project" {
+  gate_require_tools yq jq
+  gate_discover EP-TOOLCHAIN .github/actions -type f -path '*/setup-project/action.yml'
+  local composites=("${GATE_SUBJECTS[@]}")
+  gate_discover_deploy_workflows EP-TOOLCHAIN
+  local reference=("${GATE_SUBJECTS[@]}")
+  gate_discover_engine_workflows EP-TOOLCHAIN
+  local workflows=("${GATE_SUBJECTS[@]}") shapes shape_ok=1 f wf name json got want found=0 job step value total via
+  GATE_VIOLATIONS=()
+  # The reference is what the deploy workflows already declare: the name is a contract (irreversible) and the text is COPIED, never reinvented. They must agree
+  # among themselves, or there is no reference to copy.
+  shapes="$(for f in "${reference[@]}"; do gate_json "$f" | jq -cS "$EP_PNPM_SHAPE"; done | sort -u)"
+  if [[ -z $shapes || $shapes == null || $shapes == *$'\n'* ]]; then
+    shape_ok=0
+    gate_violation ".github/workflows" "every deploy workflow must declare pnpm-version with one and the same type, default and description (got: $(tr '\n' ' ' <<<"$shapes"))"
+  fi
+  # the single validation of the value is the composite: it hands the input verbatim to pnpm/action-setup, for every workflow alike
+  for f in "${composites[@]}"; do
+    json="$(gate_json "$f")"
+    jq -e '(.inputs["pnpm-version"].default // null) == ""' <<<"$json" >/dev/null ||
+      gate_violation "$f" "must declare the input pnpm-version with default \"\" (empty means the packageManager field of package.json)"
+    jq -e '[.runs.steps[] | select((.uses // "") | test("^pnpm/action-setup@"))] | (length == 1) and all(.with.version == "${{ inputs.pnpm-version }}")' <<<"$json" >/dev/null ||
+      gate_violation "$f" "must hand inputs.pnpm-version verbatim to its pnpm/action-setup step: that step is the only validation of the value, the same for every workflow"
+  done
+  for wf in "${workflows[@]}"; do
+    json="$(gate_json "$wf")"
+    name="$(basename "$wf" .yml)"
+    # the subjects: the engine workflows that set a project up (today, the verify job of the sync)
+    jq -e '[.jobs[].steps[]? | select((.uses // "") | test("/actions/setup-project@"))] | length > 0' <<<"$json" >/dev/null || continue
+    found=$((found + 1))
+    if ((shape_ok)); then
+      got="$(jq -cS "$EP_PNPM_SHAPE" <<<"$json")"
+      [[ $got == "$shapes" ]] || gate_violation "$wf" "must declare the input pnpm-version exactly as the deploy workflows do (want $shapes, got $got)"
+      want="$(jq -cS '{type, default}' <<<"$shapes")"
+      if [[ -f $GATES_ROOT/contracts/$name.contract.yml ]]; then
+        got="$(gate_json "contracts/$name.contract.yml" | jq -cS '.inputs["pnpm-version"] // null | if . == null then null else {type, default} end')"
+        [[ $got == "$want" ]] || gate_violation "contracts/$name.contract.yml" "must declare pnpm-version as $want (got $got)"
+      fi
+    fi
+    # every setup-project step forwards it from the input: a consumer whose root is not Node has no packageManager field, so a step that forgets it fails before
+    # the gate of the consumer runs
+    while IFS=$'\t' read -r job step value; do
+      [[ $value == '${{ inputs.pnpm-version }}' ]] ||
+        gate_violation "$wf" "job '$job', step '$step': does not pass pnpm-version: \${{ inputs.pnpm-version }} to setup-project (got '${value:-<missing>}')"
+    done < <(jq -r '.jobs | to_entries[] | .key as $j | (.value.steps // [])[] | select((.uses // "") | test("/actions/setup-project@")) | [$j, (.name // "?"), (.with["pnpm-version"] // "")] | @tsv' <<<"$json")
+    # the value is validated BEFORE the project is set up: the engine-sync step with command: validate and the toolchain scope, in the same job, earlier than setup-project
+    jq -e '[.jobs[] | select([.steps[]? | select((.uses // "") | test("/actions/setup-project@"))] | length > 0) | [.steps[] | {u: (.uses // ""), c: (.with.command // ""), k: ((.with.checks // "") | split(",")), p: (.with["pnpm-version"] // "")}] as $s | ([range(0; $s | length) | select($s[.].u | test("/actions/engine-sync@")) | select($s[.].c == "validate" and ($s[.].k | index("toolchain") != null) and $s[.].p == "${{ inputs.pnpm-version }}")] | first // -1) as $v | ([range(0; $s | length) | select($s[.].u | test("/actions/setup-project@"))] | first // -1) as $p | ($v >= 0 and $v < $p)] | length > 0 and all' <<<"$json" >/dev/null ||
+      gate_violation "$wf" "a job that sets the project up must first validate pnpm-version (engine-sync, command: validate, checks with toolchain, pnpm-version: \${{ inputs.pnpm-version }}): an invalid value would reach pnpm/action-setup"
+    # and nothing else receives it: every mention of the input is the pnpm-version of a setup-project step or of that validation
+    total="$(jq '[.jobs | .. | strings | select(contains("inputs.pnpm-version"))] | length' <<<"$json")"
+    via="$(jq '[.jobs[].steps[]? | select((.uses // "") | test("/actions/(setup-project|engine-sync)@")) | .with["pnpm-version"] // empty | select(contains("inputs.pnpm-version"))] | length' <<<"$json")"
+    [[ $total == "$via" ]] || gate_violation "$wf" "inputs.pnpm-version reaches something other than the setup-project and engine-sync validate steps ($total mentions, $via of them there)"
+  done
+  ((found > 0)) || gate_fail "EP-TOOLCHAIN: no engine workflow with a setup-project step was found (a gate that finds nothing proves nothing)"
+  GATE_SUBJECTS=("${workflows[@]}")
+  gate_finish EP-TOOLCHAIN
+}
+
 @test "EP-CALLER: the sandbox callers of an engine workflow pin it by an exact tag, grant the ceiling of the callee and pass nothing inherited" {
   gate_require_tools yq jq
   gate_discover_engine_workflows EP-CALLER
-  local workflows=("${GATE_SUBJECTS[@]}") wf name f json job want
+  local workflows=("${GATE_SUBJECTS[@]}") wf name f json job want msg
   gate_discover EP-CALLER test/sandbox/callers -maxdepth 1 -type f -name '*.yml'
   local callers=("${GATE_SUBJECTS[@]}") found=0
   GATE_VIOLATIONS=()
@@ -260,6 +323,15 @@ ep_permissions() { # ep_permissions <job> -> the exact permission object as comp
       done < <(jq -r --arg n "$name" '.jobs | to_entries[] | select((.value.uses // "") | test("/" + $n + "\\.yml@")) | .key' <<<"$json")
       jq -e '(.on | type == "object") and (.on | has("pull_request_target") | not) and (.on | has("pull_request") | not)' <<<"$json" >/dev/null ||
         gate_violation "$f" "a caller of $name must not run on pull_request or pull_request_target: it holds write permissions"
+      # parity with the contract: an input the contract does not declare is an error of the caller at run time, and so is a required input left out
+      if [[ -f $GATES_ROOT/contracts/$name.contract.yml ]]; then
+        while IFS= read -r msg; do
+          gate_violation "$f" "the caller of $name $msg"
+        done < <(jq -r --argjson c "$(gate_json "contracts/$name.contract.yml")" --arg n "$name" '
+          [.jobs[] | select((.uses // "") | test("/" + $n + "\\.yml@"))][] | (.with // {}) as $w
+          | ((($w | keys) - ($c.inputs | keys)) | map("passes an input the contract does not declare: " + .)[]),
+            ([$c.inputs | to_entries[] | select(.value.required == true and ($w[.key] == null)) | .key] | map("does not pass the required input: " + .)[])' <<<"$json")
+      fi
       if [[ $name == lego-engine-sync ]]; then
         jq -e '(.on | has("workflow_dispatch")) and (.on | has("schedule")) and (.on.push == null)' <<<"$json" >/dev/null ||
           gate_violation "$f" "the caller of $name must fire on workflow_dispatch (the wake-up) and schedule (the reconciler), never on push"

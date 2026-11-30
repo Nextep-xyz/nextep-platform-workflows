@@ -6,7 +6,7 @@ load 'helpers'
 
 setup() {
   FX="$BATS_TEST_TMPDIR/fx"
-  mkdir -p "$FX/.github/workflows" "$FX/.github/actions/engine-sync" "$FX/.github/actions/engine-notify" "$FX/contracts" "$FX/docs" "$FX/scripts" "$FX/test/sandbox/callers"
+  mkdir -p "$FX/.github/workflows" "$FX/.github/actions/engine-sync" "$FX/.github/actions/engine-notify" "$FX/.github/actions/setup-project" "$FX/contracts" "$FX/docs" "$FX/scripts" "$FX/test/sandbox/callers"
   export GATES_ROOT="$FX"
   SYNC="$FX/.github/workflows/lego-engine-sync.yml"
   NOTIFY="$FX/.github/workflows/lego-engine-notify.yml"
@@ -20,7 +20,7 @@ red() { # red <gate file> <expected fragment>
 
 @test "an engine gate fails with '0 subjects' when no lego-engine workflow exists" {
   local t
-  for t in EP-FAMILY EP-PERM EP-ORDER EP-NOCALLERCODE EP-TOKEN EP-NOSECRET EP-NOREWRITE EP-CALLER; do
+  for t in EP-FAMILY EP-PERM EP-ORDER EP-NOCALLERCODE EP-TOKEN EP-NOSECRET EP-NOREWRITE EP-TOOLCHAIN EP-CALLER; do
     run bats --filter "^$t:" "$REPO_ROOT/test/gates/engine-propagation-flow.bats"
     [ "$status" -ne 0 ]
     [[ "$output" == *"0 subjects discovered"* ]] || { echo "$t: $output"; return 1; }
@@ -304,4 +304,118 @@ jobs:
 YAML
   red no-interpolation-in-run.bats "lego-engine-sync.yml"
   red pinned-actions.bats "lego-engine-sync.yml"
+}
+
+# ---- EP-TOOLCHAIN and the parity of the callers with the contract ------------------------------------------------------------
+
+# the reference: two deploy workflows that declare pnpm-version, and the composite that hands it to pnpm/action-setup
+toolchain_reference() {
+  local w
+  for w in lego-aws-cicd lego-aws-environment-deploy; do
+    cat >"$FX/.github/workflows/$w.yml" <<'YAML'
+on:
+  workflow_call:
+    inputs:
+      pnpm-version:
+        description: "pnpm version. Empty means the packageManager field of package.json."
+        type: string
+        default: ""
+jobs: {}
+YAML
+  done
+  cat >"$FX/.github/actions/setup-project/action.yml" <<'YAML'
+name: setup-project
+inputs:
+  pnpm-version: { description: x, required: false, default: "" }
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      with:
+        version: ${{ inputs.pnpm-version }}
+YAML
+  printf 'workflow: lego-engine-sync\ninputs:\n  pnpm-version:\n    type: string\n    default: ""\n' >"$FX/contracts/lego-engine-sync.contract.yml"
+}
+
+@test "EP-TOOLCHAIN red: a sync that does not declare pnpm-version, a setup-project step that does not forward it and a contract without it are named" {
+  toolchain_reference
+  printf 'workflow: lego-engine-sync\ninputs: {}\n' >"$FX/contracts/lego-engine-sync.contract.yml"
+  cat >"$SYNC" <<'YAML'
+on:
+  workflow_call:
+    inputs:
+      package-manager: { type: string, default: pnpm }
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions: { contents: read, id-token: write }
+    steps:
+      - name: Set up the project
+        uses: example-org/nextep-platform-workflows/.github/actions/setup-project@main
+        with: { package-manager: "${{ inputs.package-manager }}" }
+YAML
+  red engine-propagation-flow.bats "lego-engine-sync.yml: must declare the input pnpm-version exactly as the deploy workflows do"
+  [[ "$output" == *"lego-engine-sync.yml: job 'verify', step 'Set up the project': does not pass pnpm-version"* ]]
+  [[ "$output" == *"contracts/lego-engine-sync.contract.yml: must declare pnpm-version as"* ]]
+  [[ "$output" == *"lego-engine-sync.yml: a job that sets the project up must first validate pnpm-version"* ]]
+}
+
+@test "EP-TOOLCHAIN red: a different description or default, a hard-coded value and the input reaching another step are named" {
+  toolchain_reference
+  cat >"$SYNC" <<'YAML'
+on:
+  workflow_call:
+    inputs:
+      pnpm-version: { description: "my own text", type: string, default: "9" }
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions: { contents: read, id-token: write }
+    steps:
+      - name: Set up the project
+        uses: example-org/nextep-platform-workflows/.github/actions/setup-project@main
+        with: { pnpm-version: "9" }
+      - name: Somewhere else
+        run: echo
+        env: { V: "${{ inputs.pnpm-version }}" }
+YAML
+  red engine-propagation-flow.bats "lego-engine-sync.yml: must declare the input pnpm-version exactly as the deploy workflows do"
+  [[ "$output" == *"lego-engine-sync.yml: job 'verify', step 'Set up the project': does not pass pnpm-version"* ]]
+  [[ "$output" == *"lego-engine-sync.yml: inputs.pnpm-version reaches something other than the setup-project and engine-sync validate steps"* ]]
+}
+
+@test "EP-TOOLCHAIN red: deploy workflows that disagree on pnpm-version leave no reference, and a composite that rewrites the value is named" {
+  toolchain_reference
+  sed -i 's/default: ""/default: "10"/' "$FX/.github/workflows/lego-aws-environment-deploy.yml"
+  sed -i 's/version: ${{ inputs.pnpm-version }}/version: "9"/' "$FX/.github/actions/setup-project/action.yml"
+  printf 'on: { workflow_call: {} }\njobs: { verify: { runs-on: ubuntu-latest, permissions: { contents: read, id-token: write }, steps: [{ name: s, uses: "example-org/nextep-platform-workflows/.github/actions/setup-project@main" }] } }\n' >"$SYNC"
+  red engine-propagation-flow.bats ".github/workflows: every deploy workflow must declare pnpm-version with one and the same type, default and description"
+  [[ "$output" == *"setup-project/action.yml: must hand inputs.pnpm-version verbatim to its pnpm/action-setup step"* ]]
+}
+
+@test "EP-TOOLCHAIN red: an engine tree with no workflow that sets a project up fails instead of passing" {
+  toolchain_reference
+  printf 'on: { workflow_call: {} }\njobs: { commit: { runs-on: ubuntu-latest, permissions: { contents: write, actions: write }, steps: [{ run: echo }] } }\n' >"$SYNC"
+  red engine-propagation-flow.bats "EP-TOOLCHAIN: no engine workflow with a setup-project step was found"
+}
+
+@test "EP-CALLER red: a caller that passes an input the contract does not declare, or leaves a required one out, is named" {
+  printf 'on: { workflow_call: {} }\njobs: { commit: { runs-on: ubuntu-latest, permissions: { contents: write, actions: write }, steps: [{ run: echo }] } }\n' >"$SYNC"
+  printf 'workflow: lego-engine-sync\ninputs:\n  branch: { type: string, required: true }\n  data-file: { type: string, required: true }\n  pnpm-version: { type: string, default: "" }\n' >"$FX/contracts/lego-engine-sync.contract.yml"
+  cat >"$FX/test/sandbox/callers/engine-sync-drift.yml" <<'YAML'
+on:
+  workflow_dispatch:
+  schedule: [{ cron: "17 14 * * *" }]
+permissions: { id-token: write, contents: write, actions: write }
+jobs:
+  sync:
+    uses: example-org/nextep-platform-workflows/.github/workflows/lego-engine-sync.yml@v2.3.0
+    with:
+      branch: develop
+      pnpm-versoin: "10.0.0"
+      role-arn: ${{ vars.EXAMPLE_ROLE }}
+YAML
+  red engine-propagation-flow.bats "engine-sync-drift.yml: the caller of lego-engine-sync passes an input the contract does not declare: pnpm-versoin"
+  [[ "$output" == *"engine-sync-drift.yml: the caller of lego-engine-sync passes an input the contract does not declare: role-arn"* ]]
+  [[ "$output" == *"engine-sync-drift.yml: the caller of lego-engine-sync does not pass the required input: data-file"* ]]
 }

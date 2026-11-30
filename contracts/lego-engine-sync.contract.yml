@@ -36,6 +36,9 @@ inputs:
   package-manager:
     type: string
     default: "pnpm"
+  pnpm-version:
+    type: string
+    default: ""
   node-version:
     type: string
     default: "22"

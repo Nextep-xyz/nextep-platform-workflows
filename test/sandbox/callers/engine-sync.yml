@@ -16,7 +16,7 @@ on:
 permissions: { id-token: write, contents: write, actions: write }
 jobs:
   sync:
-    uses: example-org/nextep-platform-workflows/.github/workflows/lego-engine-sync.yml@v2.2.0
+    uses: example-org/nextep-platform-workflows/.github/workflows/lego-engine-sync.yml@v2.3.0
     with:
       data-file: infra/lib/config/engine.ts
       ecr-repository: example-engine
@@ -27,6 +27,9 @@ jobs:
       exclude-versions: "[]"
       released-version: ${{ inputs.released-version }}
       install-dirs: infra
+      # the root of this repository is not Node: its package.json lives in infra/ and has no `packageManager` field, so the pnpm version must be given
+      # (numeric: N, N.N or N.N.N). Without it the verify job fails in setup-project, before the gate of the consumer runs (the input exists since v2.3.0).
+      pnpm-version: "10.0.0"
       registry-role-arn: ${{ vars.REGISTRY_ROLE_ARN }}
       codeartifact-domain: ${{ vars.CODEARTIFACT_DOMAIN }}
       codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}

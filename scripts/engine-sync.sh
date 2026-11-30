@@ -2,7 +2,7 @@
 # Logic of lego-engine-sync (docs/specs/propagacion-de-releases/SPEC.md): resolve the latest version of a shared component in ECR, validate it with the gate
 # of the consumer, rewrite the pin (version + digest) in the data file of the consumer, commit it to ONE branch and dispatch the deploy.
 # One subcommand per step so each one is a step of a job and a bats test with `aws`, `gh` and `git` fakes:
-#   engine-sync.sh validate [scopes]   shape of the inputs. scopes: a comma list of ring,data,source,deploy,registry,released (default: all of them)
+#   engine-sync.sh validate [scopes]   shape of the inputs. scopes: a comma list of ring,data,source,deploy,registry,released,toolchain (default: all of them)
 #   engine-sync.sh resolve             ECR -> decision (noop|bumped|held|refused-downgrade), changed, previous-version, version, digest, held-versions
 #   engine-sync.sh rewrite             VERSION + DIGEST -> the two values of the data file, nothing else; fails with the file intact when the contract is not met
 #   engine-sync.sh verify              runs the verify-command of the consumer (the ONLY step that runs code of the consumer)
@@ -18,6 +18,8 @@ source "$here/lib/common.sh"
 source "$here/lib/safe-text.sh"
 # shellcheck source=lib/semver.sh
 source "$here/lib/semver.sh"
+# shellcheck source=lib/toolchain.sh
+source "$here/lib/toolchain.sh"
 # shellcheck source=lib/sanitize.sh
 source "$here/lib/sanitize.sh"
 
@@ -119,6 +121,13 @@ validate_scopes() {
     if ((${#given[@]} > 0 && ${#missing[@]} > 0)); then
       err "the registry login is all or nothing: ${given[*]} set but ${missing[*]} empty"
     fi
+  fi
+  # the toolchain of the verify job: the same rule as the deploy workflows (scripts/lib/toolchain.sh)
+  if [[ $scopes == *,toolchain,* ]]; then
+    local problem
+    while IFS= read -r problem; do
+      [[ -z $problem ]] || err "$problem"
+    done < <(pnpm_version_problem "$(val pnpm-version)")
   fi
   finish
 }
@@ -302,7 +311,7 @@ dispatch() {
 }
 
 case "$cmd" in
-  validate) validate_scopes "${2:-ring,data,source,deploy,registry,released}" ;;
+  validate) validate_scopes "${2:-ring,data,source,deploy,registry,released,toolchain}" ;;
   resolve) resolve ;;
   rewrite) rewrite ;;
   verify) verify ;;
