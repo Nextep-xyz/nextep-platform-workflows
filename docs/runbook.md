@@ -734,3 +734,87 @@ One commit in the consumer that (a) reverts the data file to the good version an
 ### 13.6 NOT VERIFIED
 
 Written from the documentation and verified with `aws`, `gh` and `git` fakes and the gates. **Not run against GitHub or a real account:** that a `workflow_dispatch` created with the token of the run triggers a run of the deploy workflow, the effective scope of `permission-actions` of the App token, the `repositories:` format of `actions/create-github-app-token` with several names, `job_workflow_ref` as an IAM condition (ADR 0001), that the digest of the OCI index in `describe-images` is the one `lego-aws-image-publish` emits and that Fargate resolves it, and that `actions/checkout` with `ref: <branch>` leaves the checkout on that branch with a shallow clone.
+
+## 14. The evidence checklist at the top of the gate summary (`lego-aws-cicd` and `lego-aws-environment-deploy`)
+
+The summary of the `quality-and-security-gate` job starts with a short checklist that answers "did this run meet the standard?" in one screenshot, and keeps everything that used to be printed (opt-in, policy, package tables, the output of the repository's guard command) collapsed below it. It is controlled by the same input as the packages evidence, `packages-evidence` (boolean, default `true`); there is no second input.
+
+### 14.1 What the reader sees
+
+```
+## NEXTEP delivery evidence: ✅ VERIFIED
+
+`example-org/shop-api` · `e1135c4` on `refs/heads/main` · **prod** (mode `warn`: reports, never blocks) · [run 46514300516 (attempt 1)](…) · platform `example-org/platform-workflows@c5f2066`
+
+| | Check | Result |
+|---|---|---|
+| ✅ | **Opt-in** · `root-kinds` declared | `.` → backend, `infra` → iac |
+| ✅ | **iac · `infra`** · `@nextep/cdk-guardrails` required, locked, Release origin | `0.3.0` (min `0.3.0`) |
+| ✅ | **iac · `infra`** · guard rules loaded | 18 rules |
+| ✅ | **iac · `infra`** · guard run (`make guardrails`) | passed |
+| ➖ | **backend · `.`** · `@nextep/*` packages | none defined for this kind yet |
+| ✅ | **Pipeline** · Quality gate (lint and tests) | passed |
+
+**0 blocking · 0 warnings · 1 not applicable** · full detail below
+```
+
+The golden file is `test/fixtures/evidence/golden-prod-warn.md`; the test `EV9` compares the output of the engine to it byte for byte.
+
+| Mark | Meaning |
+|---|---|
+| ✅ | The condition holds and there is evidence for it |
+| ❌ | Not met, and it blocks: a policy finding in `dev`/`stg` (mode `enforce`), or a failed validation in any mode |
+| ⚠️ | Not met but not blocking: the same finding in `prod` (mode `warn`), or a version below the recommended one (`PF-9`) in any mode |
+| ⏭️ | It should have run and did not (the row names what stopped it) |
+| ➖ | Does not apply to this repository, with the reason |
+
+The verdict follows a fixed precedence: any ❌ gives `❌ FAILED`; else any ⚠️ gives `⚠️ NOT GREEN`; else no required package was evidenced gives `n/a` (never a tick for having nothing to prove); else any ⏭️ gives `⏭️ INCOMPLETE`; else `✅ VERIFIED`.
+
+**Every row that is not ✅ or ➖ carries its `Fix:` in the same cell**, already filled in (the package, the root, the versions), so nobody has to open the detail or this document to know what to do. The texts live in `contracts/evidence-checks.yml`, one per cause.
+
+### 14.2 How it works (one writer, two layers)
+
+`GITHUB_STEP_SUMMARY` can only be appended to, and the checklist needs the result of steps that run after the writers that used to fill it. The only way to put it first is that nobody writes before it:
+
+1. `evidence-begin` (first step after the checkout) creates a private buffer, `$RUNNER_TEMP/nextep-evidence/parts` (mode `0700`), and exports `NEXTEP_EVIDENCE_DIR`.
+2. From then on every writer appends to a **part** of the buffer through one function, `summary_target` (`scripts/lib/evidence.sh`): the opt-in (`10-optin`), the commands of the repository (`20-<label>`, because `run-command.sh` gives each command its own `GITHUB_STEP_SUMMARY`), the policy (`30-policy`) and the packages evidence (`40-packages`). Without the buffer every writer appends to the real summary exactly as before.
+3. `nextep-evidence-summary` (last step before the end stamp, `always()`) runs `scripts/evidence.sh compose` in a child process and appends one complete block: the checklist on top, every part collapsed below in a fixed order. Output of the repository's own commands is labelled *written by the repository's command, not verified by the platform*, escaped, and cut at 200 KiB per part (900 KiB in total).
+
+The checklist is **derived**, never written: the rows come from `packages-evidence.sh findings` (the same reading of the disk that the policy uses, so they cannot disagree), from `contracts/package-profiles.yml`, from the real result of the guard step and from the real outcome of every validation step. The status of a row is derived by one set of functions (`ev_status_*`); no script writes `pass` by hand (gate `EV-NOLITERAL`). The mode comes from `enforcement_mode` for `environment`, like everywhere else.
+
+**It never fails the job.** If the compositor cannot run (an unreadable profile, a malformed `root-kinds`, no buffer) the summary gets a red block, `evidence could NOT be generated`, followed by the raw parts, and a `::warning::`. Treat a run with that block as having no verified checklist; the steps of the job are unaffected.
+
+### 14.3 Extending it is editing data
+
+| You want | You edit | Code? |
+|---|---|---|
+| A kind of root to **require** a package | `kinds.<kind>.required` and the entry in `packages:` of `contracts/package-profiles.yml` | No: a row `<package> required, locked, Release origin` appears for every root of that kind, with `PF-3/6/8/9` wired |
+| A package that is used but not required | An entry in `packages:` | No: no row while it is fine; a ⚠️/❌ row if it falls below its recommended/minimum version |
+| A new **validation** (typecheck, e2e) | One line `<label>=${{ steps.<id>.outcome }}` in `validations:` of the evidence steps of the workflow | No: a row `Pipeline · <label>` (the gate `EV-OUTCOME` forces every validation step to be reported) |
+| The words of a row or of its `Fix` | `contracts/evidence-checks.yml` | No |
+| A new **kind of check** (a producer that is not a package, a validation or a finding) | A producer function and its id in the catalog | Yes, deliberately: the gate `EV-CATALOG` forces the id to exist in both places |
+
+Changing `required` for a kind turns every repository of that kind red in its next `dev`/`stg` run: it is a reviewed change with evidence of adoption, not a casual edit (section 11.6).
+
+### 14.4 Gates and where they run
+
+`test/gates/evidence.bats` runs in `self-ci` (job `tests`: `bats --recursive test/bats test/gates`), and each gate is verified in red in `test/bats/gates-red-evidence.bats`:
+
+| Gate | Enforces |
+|---|---|
+| `EV-CATALOG` | Every check id a script emits is in the catalog and every id of the catalog has a producer; every `Fix` key a producer asks for exists |
+| `EV-FIX` | Every check that can fail defines a non-empty `Fix` for each cause |
+| `EV-NOLITERAL` | No script writes a `pass` status of its own |
+| `EV-WIRING` | `evidence-begin` is the first step after the checkout; the summary step is `always()`, has no `continue-on-error`, runs after every writer and before the end stamp; `packages-evidence` stays a boolean with default `true` in the workflow and in its contract |
+| `EV-OUTCOME` | The validations are `steps.<id>.outcome` of validation steps that exist and run before; none is left out; the guard result is `steps.<id>.outputs.result` |
+| `EV-SINGLE-WRITER` | Only the engine names the real summary in code, unless `docs/evidence-surface.yml` declares the file (with a reason); a stale entry fails |
+| `EV-SURFACE` | Every `lego-*.yml` is declared in `docs/evidence-surface.yml` as `compose`, `summary-format` or `exempt` (with a reason), and the declaration matches the disk |
+| `EV-SAFE` | The engine and its composites use no network, installer, secret or environment dump; the buffer is private |
+
+`G4` (nothing writes to `GITHUB_ENV`) is amended for exactly one line: `scripts/evidence.sh` exports `NEXTEP_EVIDENCE_DIR`, a directory name. Anything else it writes fails the gate.
+
+### 14.5 Scope today
+
+`lego-aws-cicd` and `lego-aws-environment-deploy` compose the checklist. The other `lego-*` workflows are declared `exempt` in `docs/evidence-surface.yml` ("pending until F1 is proven"): `lego-node-ci` still uses the packages evidence block alone, and the publish, image and engine families keep their own summaries. The `nextep-packages-evidence` composite keeps running in the two deploy workflows: it writes the `40-packages` part.
+
+**Not verified in a real run yet:** that tables inside `<details>` render on GitHub, that the child of `make guardrails` or `cdk` inherits the redirected summary, that `NEXTEP_EVIDENCE_DIR` set through `GITHUB_ENV` by one composite is seen by the later composites of the same job, and the order of the summaries of several jobs on the page of the run. The number of warnings and the rule ids of the guard are not in the checklist yet (they need the package to write its result): until then a guard that passed with warnings shows `passed`.

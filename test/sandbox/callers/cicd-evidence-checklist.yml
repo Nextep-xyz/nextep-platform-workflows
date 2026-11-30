@@ -1,0 +1,21 @@
+# Fictional caller (project "shop"): what a repository does to get the evidence checklist at the top of the gate summary (docs/runbook.md section 14).
+# Nothing extra: the checklist is on by default (`packages-evidence: true`) and is derived from what the caller already declares - `root-kinds`, `install-dirs`
+# and `guardrails-command` - plus the real outcome of the gate and of the package guard. There is no input for the checklist and none that lowers it; `false`
+# turns the whole block off (no buffer, no checklist, the writers append to the summary as before) and it is not a way to clear a red row.
+name: cicd
+on:
+  push:
+    branches: [develop]
+permissions: { id-token: write, contents: read, pull-requests: write }
+jobs:
+  cicd:
+    uses: example-org/nextep-platform-workflows/.github/workflows/lego-aws-cicd.yml@v2
+    with:
+      project: shop
+      environment: dev
+      compute: lambda
+      role-arn: ${{ vars.AWS_ROLE_ARN_DEV }}
+      install-dirs: ".,infra"
+      root-kinds: '{".":"backend","infra":"iac"}'
+      guardrails-command: make guardrails
+      deploy-command: pnpm --filter infra run deploy:ci
