@@ -4,7 +4,7 @@
 > compartido (el «engine», una imagen en ECR con etiqueta `X.Y.Z`), `lego-engine-notify` despierta a los repos **consumidores** registrados y
 > `lego-engine-sync` resuelve en ECR la última versión, la valida con el gate del consumidor, actualiza su archivo de datos, la commitea y dispara su
 > pipeline de deploy. **No despliega nada por sí mismo.**
-> **Estado: BORRADOR v0.1 (2026-11-30). SIN APROBAR: no se implementa nada hasta que lo apruebe el responsable del repo.**
+> **Estado: APROBADO v0.1 (2026-11-30) por el responsable del repo. Q1–Q3 con la recomendación; Q4 y Q5 se aceptan como están. Ejecución fase por fase (§5); estado en §7.**
 > Viene de la fase F1 de un spec de diseño de un consumidor (repositorio privado de diseño); este documento es el spec **propio** que exige este repo
 > para una familia nueva (§1.3) y **sustituye** el «Toca / No toca» de esa F1 (§5.1).
 >
