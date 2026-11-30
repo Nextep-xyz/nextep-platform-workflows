@@ -644,3 +644,89 @@ one. The normal push is `recommended_version`; `min_version` is reserved for for
 - That `yq` is on the runner (inherited from the evidence).
 - The trust policies of the cloud accounts that pin `job_workflow_ref` to `@refs/tags/v1` have not been inventoried by this repository.
 - The warn mode of prod cannot be exercised safely with a real deploy: it is covered by the tests until the first real deploy to prod.
+
+## 13. Propagating a release to the repositories that consume it (`lego-engine-notify` and `lego-engine-sync`)
+
+For a component that one repository **produces** (an image in ECR, one `X.Y.Z` tag per release) and others **consume** by pinning `version` + `digest` in a file of their
+own. `docs/specs/propagacion-de-releases/SPEC.md` is the design; this section is how to adopt and operate it.
+
+### 13.1 What happens
+
+```
+producer: tag vX.Y.Z -> publishes the image -> job `notify` (lego-engine-notify)
+   reads consumers.yml, mints a GitHub App token limited to those repositories (Actions: write only)
+   -> `gh workflow run engine-sync.yml --ref <ref> -f released-version=X.Y.Z` in each consumer
+consumer: engine-sync.yml (workflow_dispatch, plus a daily schedule) -> lego-engine-sync
+   resolve  read-only role -> describe-images -> the highest tag that is exactly X.Y.Z (not excluded) -> {version, digest}
+   verify   rewrites the two values of the data file and runs `verify-command` (only when something changed)
+   commit   rewrites again on a clean checkout, commits `chore: Bump the engine to X.Y.Z` to ONE branch and dispatches the deploy workflow
+```
+
+- **The notification is only an alarm clock.** The consumer never takes a version or a digest from the event: it reads them from ECR with its own role. `released-version` is informational.
+- **"Latest" is not an alias.** ECR tags are immutable and `latest` is never pushed: latest means the highest `X.Y.Z`, resolved to a concrete version and digest and **written to git** on every sync.
+- **Decisions** (job summary and output `decision`): `noop` (the pin is already the latest), `bumped`, `held` (a version above the chosen one exists but is in `exclude-versions`) and `refused-downgrade` (the latest in ECR is lower than the pin: the run fails and touches nothing; going back is a human decision).
+- **The ring is the caller's.** `branch` has no default; the reusable neither forbids nor configures any environment. Start with the ring that integrates (for example `develop`); extending it to another ring is another caller, another role and another deploy lane, decided that day.
+
+### 13.2 Adopting it as a consumer (checklist)
+
+1. **A data file** with exactly one `version: 'X.Y.Z'` and exactly one `digest: 'sha256:<64 hex>'`. Only those two values are rewritten; with 0 or 2 matches the run fails with the file intact.
+2. **A command that validates the pin** (`verify-command`, for example `make infra-test`). It is required: there is no "no gate". It runs with the pin already rewritten and a failure means nothing is committed.
+3. **A deploy workflow that accepts `workflow_dispatch`** and deploys on that event (`run-deploy` true for it). The sync dispatches it on the ring with the token of the run.
+4. **A read-only role** (`docs/iam/engine-sync-read-*.example.json`): `ecr:DescribeImages` on the repository of the component; trust policy on the workflow at the exact tag and on the ring's branch. Its ARN goes in a repository variable.
+5. **A caller `engine-sync.yml`** (`test/sandbox/callers/engine-sync.yml`): `workflow_dispatch` (input `released-version`) and `schedule` (inside the power window of the environment, if it has one), `permissions: { id-token: write, contents: write, actions: write }`, the reusable pinned by an **exact tag**, `branch` explicit, `role-arn: ${{ vars.<NAME> }}`. The file name is irreversible: the registry of the producer references it.
+6. **An entry in the `consumers.yml` of the producer** (a pull request there) and the GitHub App installed in the consumer repository.
+
+A consumer with a frozen audit window does **not** do 5 and 6.
+
+If `verify-command` needs private packages, pass the five `registry-*`/`codeartifact-*` inputs (all or none, from `vars`) and list `lego-engine-sync.yml` in the trust policy of the **registry-read** role (`docs/iam/README.md`). The `verify` job holds `id-token` only for that login.
+
+### 13.3 Adopting it as a producer
+
+The caller (`test/sandbox/callers/engine-notify.yml`): after the job that publishes the image, a job `notify` with `needs: [<publish job>]` (never `always()`: a failed publication notifies nobody), `permissions: { contents: read }`, `released-version` from the output `version` of the publication, `app-id: ${{ vars.<NAME> }}` and `app-private-key: ${{ secrets.<NAME> }}` **by name** (never `secrets: inherit`).
+
+`consumers.yml` (any path, validated before a token exists):
+
+```yaml
+consumers:
+  - repo: example-org/consumer-a
+    workflow: engine-sync.yml
+    ref: develop
+```
+
+At least one entry; every `repo` of the producer's own organization (a token cannot reach another one); no duplicates; `workflow` is a file name without a path.
+
+**The GitHub App** is created by a person, once (never by a pipeline):
+
+1. In the organization settings, Developer settings → GitHub Apps → New: webhook **off**, repository permissions **Actions: Read and write** and **Metadata: Read-only**, nothing else; at least two owners with access to it.
+2. Install it **only** in the producer and the consumer repositories.
+3. Store the id and the key in the **producer** (PowerShell; the key is read from the downloaded `.pem` and never pasted into a chat or a log):
+
+```powershell
+gh variable set ENGINE_NOTIFY_APP_ID --repo <org>/<producer> --body "<app-id>"
+Get-Content -Raw .\<downloaded-key>.pem | gh secret set ENGINE_NOTIFY_APP_PRIVATE_KEY --repo <org>/<producer>
+```
+
+4. Write the date of the next rotation of the key in the producer's runbook. Rotating = generate a new key in the App, `gh secret set` again, delete the old key.
+
+### 13.4 Rollback of a bad release (and why it does not undo itself)
+
+One commit in the consumer that (a) reverts the data file to the good version and (b) adds the bad one to `exclude-versions` in `engine-sync.yml`. Without (b) the next run resolves the highest version again and re-applies it. The migrations the component ran on start are **not** reverted by lowering the image.
+
+### 13.5 Reading a failure
+
+| Message (fragment) | Meaning | Action |
+|---|---|---|
+| `input 'branch' is required` / `the checkout is on '…', not on the branch '…'` | The ring is empty or the checkout is somewhere else | Set `branch` in the caller; nothing was read from AWS |
+| `no candidate version in ECR repository` | No image has a tag that is exactly `X.Y.Z` (or all are excluded) | Check the tags and `exclude-versions` |
+| `refused downgrade: the latest version in ECR (…) is lower than the current one (…)` | The pin is ahead of ECR | Decide by hand (§13.4); the run touched nothing |
+| `data-file '…': expected exactly one "version: …" value, found N` | The file does not meet the contract | Leave one line per value |
+| `'verify-command' failed` | The gate of the consumer is red on the new pin | Nothing was committed; fix the consumer or exclude the version |
+| `could not read the images of '…' from ECR` | Permissions, region or outage (the cause is shown without ARNs or accounts) | Check the role policy and its trust policy |
+| `could not push the commit to '…'` | The branch moved, or it is protected | Re-run; with branch protection the bot needs a bypass (a pull request flow is another spec) |
+| `could not dispatch '…'` | The deploy workflow has no `workflow_dispatch` or the token lacks `actions: write` | Add the trigger; check the caller's permissions |
+| `N consumer(s) could not be notified` | A consumer has no `engine-sync.yml` caller yet, or the App is not installed there | The release is already published; fix the consumer and re-run the `notify` job. The reconciler of each consumer covers the gap meanwhile |
+| `belongs to another organization` / `duplicate repository` / `no consumers` | `consumers.yml` is invalid | Fix the registry; no token was minted |
+
+### 13.6 NOT VERIFIED
+
+Written from the documentation and verified with `aws`, `gh` and `git` fakes and the gates. **Not run against GitHub or a real account:** that a `workflow_dispatch` created with the token of the run triggers a run of the deploy workflow, the effective scope of `permission-actions` of the App token, the `repositories:` format of `actions/create-github-app-token` with several names, `job_workflow_ref` as an IAM condition (ADR 0001), that the digest of the OCI index in `describe-images` is the one `lego-aws-image-publish` emits and that Fargate resolves it, and that `actions/checkout` with `ref: <branch>` leaves the checkout on that branch with a shallow clone.

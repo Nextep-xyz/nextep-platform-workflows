@@ -8,6 +8,8 @@
 | [`package-publish-policy.example.json`](package-publish-policy.example.json) | Minimum permissions of that role: mint the registry token, resolve one endpoint, publish and describe the packages of one scope |
 | [`image-publish-trust-policy.example.json`](image-publish-trust-policy.example.json) | Trust policy of the role that publishes an image (`lego-aws-image-publish`): the workflow file at an EXACT release tag and a subject limited to the version tags of one repository |
 | [`image-publish-policy.example.json`](image-publish-policy.example.json) | Minimum permissions of that role: the ECR login token and the push and describe actions on ONE repository. Nothing that deletes, creates or reconfigures |
+| [`engine-sync-read-trust-policy.example.json`](engine-sync-read-trust-policy.example.json) | Trust policy of the READ-ONLY role of `lego-engine-sync`: the workflow file at an EXACT release tag and a subject limited to ONE branch of ONE repository (the ring that is synchronized) |
+| [`engine-sync-read-policy.example.json`](engine-sync-read-policy.example.json) | Minimum permissions of that role: `ecr:DescribeImages` on ONE repository. Nothing that writes, pulls layers or mints a token |
 | [`registry-read-trust-policy.example.json`](registry-read-trust-policy.example.json) | Trust policy of the READ-ONLY role that the gates and deploys use to install private packages (`registry-role-arn`): `lego-aws-cicd` and `lego-aws-environment-deploy` at a release tag, and one repository |
 | [`registry-read-policy.example.json`](registry-read-policy.example.json) | Minimum permissions of that role: mint the registry token and read one repository. Nothing that writes |
 
@@ -66,6 +68,13 @@ role and **not** the publishing role.
 - **The repository** must have `IMMUTABLE` tags and scan on push; that is what makes the digest of a version final. The role cannot change either setting.
 - `ecr:GetAuthorizationToken` is the only action with `Resource: "*"` (ECR has no resource-level scope for it). The set of push actions (`BatchCheckLayerAvailability`, `InitiateLayerUpload`,
   `UploadLayerPart`, `CompleteLayerUpload`, `PutImage`) plus `DescribeImages` and `BatchGetImage` is pinned by a test. **`BatchGetImage` is required** and was found by a first real run: `docker push` (buildx) issues a `HEAD` on the manifest by digest after uploading the layers, and without it the push ends in `403 Forbidden`. The rest of the set still comes from the AWS documentation and is **NOT VERIFIED** beyond that run.
+- Same status as the others for `job_workflow_ref` as an IAM condition (**NOT VERIFIED**, [ADR 0001](../adr/0001-s1-job-workflow-ref-in-iam.md)).
+
+## The engine sync read role (`lego-engine-sync`)
+
+- **A separate role**, read-only: it lists the images of ONE ECR repository (`ecr:DescribeImages`) and nothing else. The consumer assumes it in the `resolve` job, which runs no code of the repository. It is not the deploy role and not the registry-read role.
+- **The barrier**: the trust policy pins `job_workflow_ref` to `lego-engine-sync.yml` at an EXACT release tag and `sub` to `repo:<org>/<repo>:ref:refs/heads/<branch>` (a `StringEquals`, no wildcard): the ring is one branch. A consumer that synchronizes another ring gets another role.
+- **The `verify` job** also holds `id-token`, only for the read-only registry login (`registry-role-arn`). If you use it, list `lego-engine-sync.yml` in the trust policy of the registry-read role, in addition to the two deploy-family workflows.
 - Same status as the others for `job_workflow_ref` as an IAM condition (**NOT VERIFIED**, [ADR 0001](../adr/0001-s1-job-workflow-ref-in-iam.md)).
 
 ## Moving to a new major (`v2.0.0`): update the trust policies FIRST

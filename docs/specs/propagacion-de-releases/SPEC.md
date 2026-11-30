@@ -91,7 +91,7 @@ tag vX.Y.Z → publica imagen
 | D7 | **Transporte del aviso:** `workflow_dispatch` del workflow del consumidor con un token de **GitHub App** minteado por run con `actions/create-github-app-token` (por **SHA**, el mismo pin que `release.yml`), acotado por `owner` + `repositories` derivados del archivo de registro y con `permission-actions: write` únicamente. La App y su key viven en el productor (`vars`/`secrets` por nombre, nunca literales); el reusable solo recibe el secret `app-private-key` y el input `app-id` | Sin PAT; permiso mínimo; revocable; el token vive una hora | PAT; `repository_dispatch` (exige `contents: write`); reutilizar la App de release (otro blast radius) |
 | D8 | El archivo de registro (`consumers-file`) se **valida antes de mintear**: ruta relativa dentro del workspace, ≥ 1 entrada, `repo` con forma `owner/name`, **mismo owner** que el repo que corre, sin duplicados, `workflow` sin `/`, `ref` no vacío | El token solo puede apuntar a lo que el archivo declara y el archivo no puede apuntar a otra organización | Aceptar cualquier `owner/name` |
 | D9 | El deploy lo dispara `commit` con `gh workflow run <deploy-workflow> --ref <branch>` y el `GITHUB_TOKEN` del run (un `workflow_dispatch` creado con `GITHUB_TOKEN` sí genera un run; un push no). Reconciliación: si no hubo cambio (`noop`) pero el último run de `deploy-workflow` sobre el HEAD de `branch` no terminó en `success`, se vuelve a disparar | El aviso puede perderse y el deploy de un ambiente con ventana de encendido falla a propósito fuera de ella | Segundo secreto de escritura; confiar solo en el aviso |
-| D10 | `concurrency` del sync: grupo por repo y `branch`, `cancel-in-progress: false`; el commit es un push **sin `--force`**: si `branch` se movió entre jobs, falla y el re-run lo resuelve | Dos syncs a la vez (aviso + cron) no se pisan; G6 cubre la idempotencia | Cancelar a medias |
+| D10 | `concurrency` **solo en el job `commit`** (el que muta): grupo por repo y `branch`, `cancel-in-progress: false`; un `resolve` o `verify` pendiente reemplazado por uno nuevo se vería como cancelado, y un `commit` pendiente reemplazado resuelve el mismo latest; el commit es un push **sin `--force`**: si `branch` se movió entre jobs, falla y el re-run lo resuelve | Dos syncs a la vez (aviso + cron) no se pisan; G6 cubre la idempotencia | Cancelar a medias |
 | D11 | Mensaje del commit: `chore: Bump the engine to X.Y.Z` (prefijo sin corchetes, inglés, imperativo); cuerpo: versión anterior, digest nuevo, `released-version` si vino y URL del run. Autor `github-actions[bot]` | Formato del grupo; trazabilidad en git | Mensaje libre por input |
 | D12 | **Nada interno en el repo (G18):** los fixtures y ejemplos usan nombres neutros; el gate de nombres públicos de `self-ci` ya recibe `INTERNAL_DENYLIST` (la lista la amplía una persona, §5.4) | Repo público | — |
 
@@ -230,7 +230,33 @@ que un `workflow_dispatch` creado con `GITHUB_TOKEN` dispare run en el consumido
 
 ## 7. Estado y retoma (se actualiza al cerrar cada fase)
 
-- **Hecho:** este borrador (2026-11-30).
-- **Pendiente:** aprobación del responsable; fases A–D.
-- **No verificado:** todo lo de §5.3.
-- **Prompt para retomar:** «Lee `AGENTS.md` y `docs/specs/propagacion-de-releases/SPEC.md` de nextep-platform-workflows. Si el estado dice APROBADO, ejecuta la fase siguiente a la última cerrada en §7, respeta *Toca / No toca* (§5.1), escribe primero los tests de los guards, verifica los gates en rojo y deja §7 actualizado. No crees ni empujes tags. Si la realidad contradice el spec, detente y actualízalo antes de tocar código.»
+- **Hecho (2026-11-30):** spec aprobado v0.1; fase A (bats de G1–G10 y G17 con fakes, G2/G4/G7 verificados en rojo), fase B (familia tallada por nombre, G2 enmendado, gates `EP-*` y su rojo, ejemplos IAM), fase C (scripts, composites, workflows, contratos y callers de sandbox) y fase D (AGENTS, `SPEC.md §0`, README, `docs/iam/`, runbook §13). Cada una en su commit local de `main`; **sin push y sin tag**.
+- **Evidencia del rojo de la fase A** (`bats test/bats/engine-sync.bats --filter 'G2:|G4:|G7:'` contra un stub ingenuo —orden léxico y sin filtro semver, sin recuento estricto del archivo de datos, sin comprobar la rama—, que no forma parte de ningún commit):
+
+```
+not ok 1 G2: latest, 0.1, v0.1.0, 0.2.0-rc1 and untagged images are ignored; a tag list that mixes latest and X.Y.Z still counts for the X.Y.Z
+#   `[ "$(out version)" = 0.3.0 ]' failed
+not ok 2 G2: with no X.Y.Z tag at all it fails with 'no candidate' and changes nothing
+#   `[ "$status" -eq 1 ]' failed
+not ok 3 G4: zero or two matches of version or digest fail (naming which and how many) and the file is byte for byte the same
+# rewrite accepted: no-version
+not ok 4 G4: a version or a digest that is not well formed is refused by rewrite before the file is touched
+not ok 6 G7: an empty branch, and a checkout that is on another branch, are refused BEFORE any call to AWS
+not ok 7 G7: a branch with characters outside a branch name (or '..') is refused
+# accepted 'a b'
+not ok 8 G7: the commit goes to the branch and ONLY there (HEAD:refs/heads/<branch>, never --force); on another branch nothing is pushed
+```
+
+- **Decisiones tomadas durante la ejecución (a revisar):**
+  1. **`jq` real, no falso.** El spec pedía «`aws`, `gh`, `git` y `jq` falsos»; un `jq` falso reimplementaría el parser que se prueba. Los fakes son `aws`, `gh` y `git`; `jq` y `yq` son los reales.
+  2. **H6** (toolchain de `verify`): `verify` lleva `id-token: write` solo para el login de lectura al registry, con las condiciones de la enmienda v1.5.0 de G2 (D3, EP-PERM).
+  3. **`verify` solo corre con `changed == 'true'`**; `commit` usa `!cancelled()` para evaluarse cuando `verify` quedó `skipped` y reconcilia el deploy (D9).
+  4. **`concurrency` solo en `commit`** (D10).
+  5. **Semver estricto:** los candidatos cumplen `^(0|[1-9][0-9]*)\.…` (sin ceros a la izquierda), el mismo que emite `lego-aws-image-publish`; el spec decía `[0-9]+`.
+  6. **Mismo `X.Y.Z` con otro digest en ECR** se corrige al digest de ECR (`bumped`): ECR es la fuente de verdad.
+  7. **`held`** significa «hay una versión mayor excluida»; la acción (`changed`) es una salida aparte. `refused-downgrade` falla el run.
+  8. **`validate` por alcances** (`ring,data,source,deploy,registry,released`): cada job valida solo lo que recibe.
+  9. **`notify` también tiene composite** (`engine-notify`, H3) y `scripts/lib/sanitize.sh` es compartido por los dos scripts (G17).
+- **No verificado:** todo lo de §5.3 y runbook §13.6.
+- **Pendiente (lo hace una persona, §5.4):** ampliar `INTERNAL_DENYLIST`, ruleset de tags `v*`, crear la GitHub App y liberar el tag con `release.yml` (`dry_run` primero; minor esperado `v2.2.0`). Después: F2 en el repo consumidor, F3 en el productor.
+- **Prompt para retomar:** «Lee `AGENTS.md` y `docs/specs/propagacion-de-releases/SPEC.md` de nextep-platform-workflows. La F1 está en `main` local (sin push ni tag). Verifica `bats --recursive test/bats test/gates` en WSL, revisa que el tag lo haya liberado una persona y que §5.4 esté hecho antes de que un consumidor fije el tag. No crees ni empujes tags.»

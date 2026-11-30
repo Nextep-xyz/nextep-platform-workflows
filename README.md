@@ -64,6 +64,8 @@ flowchart LR
 | `lego-aws-cicd` | Implementado (P1) | Flujo rápido: gate → migración (si hay pendientes, túnel SSM) → deploy. `compute: lambda \| ecs` |
 | `lego-aws-environment-deploy` | Implementado (P1) | Ambiente completo: gate → infra (sin el stack del rol OIDC) → migraciones → verificación → seed; rollback por `image-tag` |
 | `lego-aws-image-publish` | Implementado (sin liberar) | Una imagen de un repo que la distribuye: por el push de un tag `vX.Y.Z` la construye, la sube a ECR como `X.Y.Z` (nunca `latest`) y emite su **digest**. Sin BD, sin deploy, sin telemetría. `docs/runbook.md` §10 |
+| `lego-engine-notify` | Implementado (sin liberar) | El repo que PRODUCE un componente compartido despierta a quien lo consume tras publicar una versión: valida el registro de consumidores y despacha su workflow con el token de una GitHub App acotado a esos repos. Solo avisa. `docs/runbook.md` §13 |
+| `lego-engine-sync` | Implementado (sin liberar) | Un repo que CONSUME ese componente se mantiene en la última versión de ECR: la resuelve él mismo con un rol de lectura, corre su gate sobre el nuevo pin, lo commitea a **una** rama y dispara su deploy. Tres jobs (`resolve`, `verify`, `commit`). `docs/runbook.md` §13 |
 | `lego-node-ci` | Implementado (sin liberar) | CI de un repo Node/pnpm: instalación inmutable, `pnpm test`, `pnpm typecheck`. Sin nube. `docs/runbook.md` §9 |
 | `lego-package-release` | Implementado (sin liberar) | Un paquete npm como tarball de un GitHub Release (sin registry): gate (tag == versión, tests, un `npm pack` revisado, sha256) → release (crea y verifica; nunca reescribe). Sin nube. `docs/runbook.md` §9 |
 | `lego-azure-satellite` | Diseño | Satélites Core–Satélite en Azure. Fuera de P1 |
@@ -115,7 +117,7 @@ nextep-platform-workflows/
 ├── README.md   ← la idea (este archivo)
 ├── SPEC.md     ← contratos, secuencia de jobs, plan por fases
 ├── AGENTS.md   ← reglas para agentes (CLAUDE.md lo importa)
-├── .github/workflows/  lego-aws-cicd, lego-aws-environment-deploy, lego-aws-image-publish, self-ci
+├── .github/workflows/  lego-aws-cicd, lego-aws-environment-deploy, lego-aws-image-publish, lego-engine-notify, lego-engine-sync, self-ci
 ├── .github/actions/    composites internos (aws-oidc, ssm-tunnel, migrate, infra-deploy, ...)
 ├── scripts/            lógica en bash, con tests
 ├── contracts/          contratos máquina-legibles de cada workflow
