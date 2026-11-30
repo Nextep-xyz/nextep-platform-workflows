@@ -54,6 +54,8 @@ s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(5); time.sleep(120)' "${FAKE_P
   "ecr describe-images")
     if [[ -n ${FAKE_ECR_ERROR:-} ]]; then echo "$FAKE_ECR_ERROR" >&2; exit 254; fi
     if [[ -n ${FAKE_ECR_MISSING:-} ]]; then echo "ImageNotFoundException" >&2; exit 254; fi
+    # The whole repository (the engine-sync resolution): FAKE_ECR_IMAGES is a file with the JSON a real describe-images returns without --image-ids.
+    if [[ -n ${FAKE_ECR_IMAGES:-} && " $* " != *" --image-ids "* ]]; then cat "$FAKE_ECR_IMAGES"; exit 0; fi
     # `--output json` (the digest read of lego-aws-image-publish) gets the JSON shape of the real CLI; any other call keeps the old text.
     if [[ " $* " == *" --output json "* ]]; then
       printf '{"imageDetails": [{"repositoryName": "%s", "imageDigest": "%s", "imageTags": ["%s"]}]}

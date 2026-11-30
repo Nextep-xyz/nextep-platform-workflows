@@ -14,6 +14,10 @@
 #      download  copies the --pattern files of the release into --dir; FAKE_GH_TAMPER=1 appends a byte to every .tgz it hands over
 #    The calls need GH_TOKEN in the environment and GH_REPO set (a real gh without them would fail or prompt): "auth=missing" is logged
 #    and the call fails otherwise.
+# 3. `gh workflow run <workflow> [--repo R] --ref REF [-f k=v ...]` and `gh run list ...` (the engine propagation): they need GH_TOKEN, like a real gh.
+#      FAKE_GH_WORKFLOW_FAIL="<repo> ..."  the dispatch to a repo whose name (owner/name or name) is listed fails with HTTP 404;
+#      FAKE_GH_LEAK_TOKEN=1                the error text then carries the token and an ARN, to prove the scripts never print them;
+#      FAKE_GH_RUNS_JSON=<file>            what `gh run list --json ...` prints (default: no runs, `[]`).
 # Every call is logged to $FAKE_LOG; the token is NEVER logged (only whether it was there).
 echo "gh $*" >>"${FAKE_LOG:-/dev/null}"
 [[ -z ${FAKE_GH_RC:-} ]] || { echo "fake gh: api error" >&2; exit "$FAKE_GH_RC"; }
@@ -68,6 +72,32 @@ if [[ $1 == release ]]; then
       ;;
     *) echo "fake gh: unsupported release call: $sub" >&2; exit 2 ;;
   esac
+  exit 0
+fi
+
+if [[ $1 == workflow || $1 == run ]]; then
+  if [[ -z ${GH_TOKEN:-} ]]; then
+    echo "auth=missing" >>"${FAKE_LOG:-/dev/null}"
+    echo "fake gh: GH_TOKEN is required" >&2
+    exit 4
+  fi
+  echo "auth=present" >>"${FAKE_LOG:-/dev/null}"
+  if [[ $1 == run ]]; then
+    if [[ -n ${FAKE_GH_RUNS_JSON:-} ]]; then cat "$FAKE_GH_RUNS_JSON"; else echo '[]'; fi
+    exit 0
+  fi
+  [[ $2 == run ]] || { echo "fake gh: unsupported workflow call: $*" >&2; exit 2; }
+  repo=""
+  args=("$@")
+  for ((i = 0; i < ${#args[@]}; i++)); do [[ ${args[i]} == --repo ]] && repo=${args[i + 1]}; done
+  if [[ -n $repo && " ${FAKE_GH_WORKFLOW_FAIL:-} " == *" $repo "* ]]; then
+    if [[ -n ${FAKE_GH_LEAK_TOKEN:-} ]]; then
+      echo "HTTP 404: Not Found (token $GH_TOKEN, role arn:aws:iam::$(printf '%012d' 7):role/example-secret-role)" >&2
+    else
+      echo "HTTP 404: Not Found (https://api.github.com/repos/$repo/actions/workflows)" >&2
+    fi
+    exit 1
+  fi
   exit 0
 fi
 

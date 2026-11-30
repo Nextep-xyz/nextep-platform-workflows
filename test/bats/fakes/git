@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Fake `git` for the engine-sync bats (no repository, no network). Every call is appended to $FAKE_LOG; behaviour is driven by FAKE_GIT_* variables:
+#   FAKE_GIT_BRANCH=<name>   what `rev-parse --abbrev-ref HEAD` answers (default develop): the branch the checkout is on
+#   FAKE_GIT_SHA=<sha>       what `rev-parse HEAD` answers
+#   FAKE_GIT_PUSH_FAIL=1     `push` fails with a message that carries a token and an ARN (to prove the scripts never print them)
+# Only the calls engine-sync.sh makes are supported; anything else fails loudly, so a new call cannot go unnoticed.
+echo "git $*" >>"${FAKE_LOG:-/dev/null}"
+args=("$@")
+# `git -c key=value <command>`: the option is part of the log line and is skipped here
+while [[ ${args[0]:-} == -c ]]; do args=("${args[@]:2}"); done
+case "${args[0]:-}" in
+  rev-parse)
+    case "${args[1]:-}" in
+      --abbrev-ref) printf '%s\n' "${FAKE_GIT_BRANCH-develop}" ;;
+      HEAD) printf '%s\n' "${FAKE_GIT_SHA-0123456789abcdef0123456789abcdef01234567}" ;;
+      *) echo "fake git: unsupported rev-parse: ${args[*]}" >&2; exit 2 ;;
+    esac
+    ;;
+  config | add | commit) ;;
+  push)
+    if [[ -n ${FAKE_GIT_PUSH_FAIL:-} ]]; then
+      echo "remote: Permission to example-org/consumer-a denied (token ghs_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE0001, role arn:aws:iam::$(printf '%012d' 7):role/example-secret-role)" >&2
+      exit 1
+    fi
+    ;;
+  *) echo "fake git: unsupported call: ${args[*]}" >&2; exit 2 ;;
+esac
