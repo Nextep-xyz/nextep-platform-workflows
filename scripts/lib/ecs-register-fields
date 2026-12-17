@@ -1,0 +1,24 @@
+# Fields of a task definition that ecs-register-image.sh hands to `aws ecs register-task-definition` (an ALLOW list, one per line; `#` comments).
+# Source: `aws ecs register-task-definition --generate-cli-skeleton input` (CLI v2.35, 2026-12-17). Everything else that `describe-task-definition`
+# returns (taskDefinitionArn, revision, status, requiresAttributes, compatibilities, registeredAt, registeredBy, deregisteredAt) is read-only:
+# register-task-definition refuses it, so it is dropped by NOT being listed here. The gate ER-FIELDS (test/gates/ecs-register-image.bats)
+# fails if a read-only field ever lands in this file. `tags` comes from `describe-task-definition --include TAGS`.
+# enableFaultInjection is returned by describe-task-definition only when the CLI knows it, so listing it cannot break an older CLI.
+family
+taskRoleArn
+executionRoleArn
+networkMode
+containerDefinitions
+volumes
+placementConstraints
+requiresCompatibilities
+cpu
+memory
+pidMode
+ipcMode
+proxyConfiguration
+ephemeralStorage
+runtimePlatform
+inferenceAccelerators
+enableFaultInjection
+tags

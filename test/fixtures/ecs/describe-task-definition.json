@@ -1,0 +1,88 @@
+{
+  "taskDefinition": {
+    "taskDefinitionArn": "arn:aws:ecs:us-east-2:<ACCOUNT>:task-definition/shop-api:41",
+    "family": "shop-api",
+    "taskRoleArn": "arn:aws:iam::<ACCOUNT>:role/shop-api-task-role",
+    "executionRoleArn": "arn:aws:iam::<ACCOUNT>:role/shop-api-execution-role",
+    "networkMode": "awsvpc",
+    "revision": 41,
+    "status": "ACTIVE",
+    "volumes": [{ "name": "scratch", "host": {} }],
+    "placementConstraints": [],
+    "requiresAttributes": [
+      { "name": "com.amazonaws.ecs.capability.logging-driver.awslogs" },
+      { "name": "ecs.capability.execution-role-awslogs" },
+      { "name": "com.amazonaws.ecs.capability.ecr-auth" },
+      { "name": "com.amazonaws.ecs.capability.docker-remote-api.1.19" },
+      { "name": "com.amazonaws.ecs.capability.task-iam-role" },
+      { "name": "ecs.capability.execution-role-ecr-pull" },
+      { "name": "com.amazonaws.ecs.capability.docker-remote-api.1.18" },
+      { "name": "ecs.capability.task-eni" }
+    ],
+    "compatibilities": ["EC2", "FARGATE"],
+    "requiresCompatibilities": ["FARGATE"],
+    "cpu": "512",
+    "memory": "1024",
+    "runtimePlatform": { "cpuArchitecture": "X86_64", "operatingSystemFamily": "LINUX" },
+    "registeredAt": "2026-12-01T10:00:00.000000+00:00",
+    "registeredBy": "arn:aws:sts::<ACCOUNT>:assumed-role/shop-deploy-role/session",
+    "ephemeralStorage": { "sizeInGiB": 30 },
+    "containerDefinitions": [
+      {
+        "name": "api",
+        "image": "<ACCOUNT>.dkr.ecr.us-east-2.amazonaws.com/shop-api-dev:dev-0a1b2c3",
+        "cpu": 0,
+        "portMappings": [{ "containerPort": 3000, "hostPort": 3000, "protocol": "tcp" }],
+        "essential": true,
+        "environment": [{ "name": "NODE_ENV", "value": "production" }],
+        "mountPoints": [{ "sourceVolume": "scratch", "containerPath": "/tmp/scratch", "readOnly": false }],
+        "volumesFrom": [],
+        "secrets": [{ "name": "DATABASE_URL", "valueFrom": "arn:aws:secretsmanager:us-east-2:<ACCOUNT>:secret:shop/dev/database-AbCdEf" }],
+        "logConfiguration": {
+          "logDriver": "awslogs",
+          "options": { "awslogs-group": "/ecs/shop-api", "awslogs-region": "us-east-2", "awslogs-stream-prefix": "api" }
+        },
+        "healthCheck": { "command": ["CMD-SHELL", "curl -f localhost:3000/health || exit 1"], "interval": 30, "timeout": 5, "retries": 3 },
+        "systemControls": []
+      },
+      {
+        "name": "worker",
+        "image": "<ACCOUNT>.dkr.ecr.us-east-2.amazonaws.com/shop-api-dev:dev-0a1b2c3",
+        "cpu": 0,
+        "portMappings": [],
+        "essential": false,
+        "command": ["node", "dist/worker.js"],
+        "environment": [],
+        "mountPoints": [],
+        "volumesFrom": [],
+        "systemControls": []
+      },
+      {
+        "name": "otel-collector",
+        "image": "public.ecr.aws/aws-observability/aws-otel-collector:v0.40.0",
+        "cpu": 0,
+        "portMappings": [],
+        "essential": false,
+        "environment": [],
+        "mountPoints": [],
+        "volumesFrom": [],
+        "systemControls": []
+      },
+      {
+        "name": "migrator",
+        "image": "<ACCOUNT>.dkr.ecr.us-east-2.amazonaws.com/shop-api-dev-migrator:dev-0a1b2c3",
+        "cpu": 0,
+        "portMappings": [],
+        "essential": false,
+        "environment": [],
+        "mountPoints": [],
+        "volumesFrom": [],
+        "systemControls": []
+      }
+    ]
+  },
+  "tags": [
+    { "key": "project", "value": "shop" },
+    { "key": "environment", "value": "dev" }
+  ]
+}
