@@ -205,3 +205,32 @@ lambda_env() {
   grep -qx 'docker build --file Dockerfile --tag reg.example.com/shop-api-prod:0123abc --platform linux/amd64 .' "$FAKE_LOG"
   ! grep -q ':latest' "$FAKE_LOG"
 }
+
+@test "ER-L: PUSH_LATEST=false (the register-image mode) never pushes latest, not even in dev; unset, dev keeps pushing it exactly as before" {
+  export FAKE_ECR_MISSING=1 AWS_REGION=us-east-2 REGISTRY=reg.example.com ECR_REPOSITORY=shop-api-dev IMAGE_TAG=dev-0123abc ENVIRONMENT=dev DOCKERFILE=Dockerfile BUILD_CONTEXT=.
+  PUSH_LATEST=false run "$SCRIPTS/build-push-image.sh"
+  [ "$status" -eq 0 ]
+  ! grep -q ':latest' "$FAKE_LOG"
+  grep -qx 'docker build --file Dockerfile --tag reg.example.com/shop-api-dev:dev-0123abc .' "$FAKE_LOG"
+  grep -qx 'docker push reg.example.com/shop-api-dev:dev-0123abc' "$FAKE_LOG"
+  : >"$FAKE_LOG"
+  run "$SCRIPTS/build-push-image.sh"
+  [ "$status" -eq 0 ]
+  grep -qx 'docker build --file Dockerfile --tag reg.example.com/shop-api-dev:dev-0123abc --tag reg.example.com/shop-api-dev:latest .' "$FAKE_LOG"
+  grep -qx 'docker push reg.example.com/shop-api-dev:latest' "$FAKE_LOG"
+  : >"$FAKE_LOG"
+  PUSH_LATEST=true run "$SCRIPTS/build-push-image.sh"
+  [ "$status" -eq 0 ]
+  grep -qx 'docker push reg.example.com/shop-api-dev:latest' "$FAKE_LOG"
+}
+
+@test "ER-L: PUSH_LATEST=true is refused outside dev and any other value is refused" {
+  export FAKE_ECR_MISSING=1 AWS_REGION=us-east-2 REGISTRY=reg.example.com ECR_REPOSITORY=shop-api-prod IMAGE_TAG=0123abc ENVIRONMENT=prod DOCKERFILE=Dockerfile BUILD_CONTEXT=.
+  PUSH_LATEST=true run "$SCRIPTS/build-push-image.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"PUSH_LATEST=true is only valid in dev"* ]]
+  PUSH_LATEST=yes run "$SCRIPTS/build-push-image.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"invalid PUSH_LATEST"* ]]
+  ! grep -q '^docker ' "$FAKE_LOG"
+}

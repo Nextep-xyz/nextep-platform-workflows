@@ -64,7 +64,35 @@ s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(5); time.sleep(120)' "${FAKE_P
     fi
     echo "tag"
     ;;
-  "ecs update-service") echo "shop-service" ;;
+  "ecs update-service")
+    # --task-definition (the register-image mode): the service moves to it, unless FAKE_ECS_ROLLBACK simulates a circuit breaker that sends it back.
+    if [[ -n $(arg_after --task-definition) && -n ${FAKE_ECS_STATE:-} && -z ${FAKE_ECS_ROLLBACK:-} ]]; then arg_after --task-definition >"$FAKE_ECS_STATE"; fi
+    echo "shop-service"
+    ;;
+  "ecs describe-services")
+    # the task definition the service runs: FAKE_ECS_STATE (written by update-service) wins over FAKE_ECS_TD
+    if [[ -n ${FAKE_ECS_STATE:-} && -s $FAKE_ECS_STATE ]]; then cat "$FAKE_ECS_STATE"; else echo "${FAKE_ECS_TD:-arn:aws:ecs:us-east-2:$(printf '%012d' 7):task-definition/shop-api:41}"; fi
+    ;;
+  "ecs describe-task-definition")
+    if [[ -n ${FAKE_ECS_DESCRIBE_ERROR:-} ]]; then echo "$FAKE_ECS_DESCRIBE_ERROR" >&2; exit 254; fi
+    # FAKE_ECS_TD_JSON is a file with what describe-task-definition --include TAGS returns; its <ACCOUNT> placeholders get a fake account
+    sed "s/<ACCOUNT>/$(printf '%012d' 7)/g" "${FAKE_ECS_TD_JSON:?fake aws: FAKE_ECS_TD_JSON is not set}"
+    ;;
+  "ecs register-task-definition")
+    if [[ -n ${FAKE_ECS_REGISTER_ERROR:-} ]]; then echo "$FAKE_ECS_REGISTER_ERROR" >&2; exit 254; fi
+    input="$(arg_after --cli-input-json)"
+    [[ $input == file://* ]] || { echo "fake aws: register-task-definition without --cli-input-json file://" >&2; exit 2; }
+    # like the real CLI: a read-only field in the input is refused ("Unknown parameter in input")
+    if bad="$(jq -r '[keys[] | select(. == ("taskDefinitionArn","revision","status","requiresAttributes","compatibilities","registeredAt","registeredBy","deregisteredAt"))] | join(",")' "${input#file://}")" && [[ -n $bad ]]; then
+      echo "Parameter validation failed: Unknown parameter in input: \"$bad\"" >&2
+      exit 252
+    fi
+    [[ -z ${FAKE_ECS_REGISTERED:-} ]] || cp "${input#file://}" "$FAKE_ECS_REGISTERED"
+    echo "arn:aws:ecs:us-east-2:$(printf '%012d' 7):task-definition/shop-api:42"
+    ;;
+  "ecs wait")
+    if [[ -n ${FAKE_ECS_WAIT_FAIL:-} ]]; then echo "Waiter ServicesStable failed: Max attempts exceeded" >&2; exit 255; fi
+    ;;
   "secretsmanager describe-secret")
     if [[ " ${FAKE_MISSING:-} " == *" $(arg_after --secret-id) "* ]]; then echo "ResourceNotFoundException" >&2; exit 254; fi
     echo ok
