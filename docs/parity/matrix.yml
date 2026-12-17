@@ -58,3 +58,5 @@ parity:
   - { id: H-16, flow: cicd, summary: "Python toolchain: pinned requirements (pip), cache, no venv", status: covered, inputs: [python-version, python-requirements] }
   - { id: H-17, flow: environment-deploy, summary: "Python toolchain: pinned requirements (pip), cache, no venv", status: covered, inputs: [python-version, python-requirements] }
   - { id: H-18, flow: environment-deploy, summary: "Service with no database: the whole database stage is switched off explicitly", status: covered, inputs: [migrate] }
+  # ---- ecs register-image mode (docs/specs/ecs-registrar-imagen/SPEC.md) --------------------------------------------------------
+  - { id: H-19, flow: cicd, summary: "ECS deploy that registers a new task definition revision with the pushed image (immutable ECR, tag with environment prefix, never latest)", status: covered, inputs: [ecs-deploy-mode, ecs-image-tag-prefix, ecs-image-tag-sha-length, ecs-cluster-ssm-param, ecs-service-ssm-param, ecr-repository, compute] }

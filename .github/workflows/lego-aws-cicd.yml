@@ -551,7 +551,7 @@ jobs:
           aws-region: ${{ inputs.aws-region }}
           aws-account-id: ${{ steps.oidc.outputs.account-id }}
           post-deploy-command: ${{ inputs.post-deploy-command }}
-      # parity: P-CI-07, P-CI-10, P-CI-13
+      # parity: P-CI-07, P-CI-10, P-CI-13, H-19
       - name: Deploy the ECS service
         if: ${{ inputs.compute == 'ecs' }}
         uses: Nextep-xyz/nextep-platform-workflows/.github/actions/deploy-ecs@main
@@ -567,6 +567,9 @@ jobs:
           dockerfile: ${{ inputs.dockerfile }}
           docker-context: ${{ inputs.docker-context }}
           docker-target: ${{ inputs.docker-target }}
+          deploy-mode: ${{ inputs.ecs-deploy-mode }}
+          image-tag-prefix: ${{ inputs.ecs-image-tag-prefix }}
+          image-tag-sha-length: ${{ inputs.ecs-image-tag-sha-length }}
       - name: Stamp the end
         id: stamp-end
         if: ${{ always() }}
