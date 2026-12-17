@@ -161,5 +161,9 @@ Característica nueva y aditiva (inputs con default, valor nuevo de un enum, scr
 
 ## 8. Estado y retoma
 
-- **Estado: APROBADO 2026-12-17.** F1 a F5 hechas (spec, validación, scripts, cableado, docs e IAM). F6 (verificación completa) y F7 (entrega) en curso. Se actualiza al cerrar cada fase.
+- **Estado: APROBADO 2026-12-17. F1 a F6 hechas; F7 (entrega) en curso.**
+- **Hecho:** spec; contrato, inputs y validación (`ER-V1`, `ER-V2`, `scripts/ecs-image-tag.sh`); `PUSH_LATEST` y `scripts/ecs-register-image.sh` con su lista blanca (`scripts/lib/ecs-register-fields`) y fixture realista; cableado en el composite `deploy-ecs` y en `lego-aws-cicd.yml`; matriz de paridad (`H-19`); gate `ER-WIRE`, `ER-WIRE-WF`, `ER-FIELDS` verificados en rojo (`test/bats/gates-red-ecs-register.bats`); ejemplo IAM con su test; caller de sandbox; runbook §15, AGENTS y README.
+- **Verificado:** `scripts/next-version.sh` calcula `v2.5.0` (**minor**) sobre `v2.4.0`; el alias `v2` lo mueve `release.yml`. Cada guard nuevo se rompió a propósito y falló nombrando el archivo o el test (contrato sin el input, validación de `compute` ausente, `PUSH_LATEST` sin cablear, campo de solo lectura en la lista, `if` del paso de registro, IAM con comodín, `sanitize` quitado, comprobación de la revisión final quitada).
+- **No verificado:** el modo **nunca se corrió contra un ECS real** (§4.2); el `ecs:TagResource` al registrar con tags, los campos que devuelve `describe-task-definition` en otros tipos de lanzamiento y el tiempo de `services-stable` salen de la documentación. La primera adopción en `dev` de un consumidor lo cierra.
+- **Pendiente:** merge del PR, release con `release.yml` (empezar por `dry_run`), un run real en `dev`.
 - **Prompt de retoma:** *«Lee `docs/specs/ecs-registrar-imagen/SPEC.md` completo y ejecuta la fase pendiente (§6). Si la realidad contradice el spec, para y actualízalo primero. No crees ni muevas tags a mano. Reporta Hecho / Verificado / No verificado / Brechas.»*
