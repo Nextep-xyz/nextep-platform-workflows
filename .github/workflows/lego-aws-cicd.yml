@@ -183,9 +183,17 @@ on:
         type: string
         default: ""
       ecs-deploy-mode:
-        description: "Only force-new-deployment is supported in this version."
+        description: "compute=ecs only. force-new-deployment (default): push the image tagged with the commit and force a new deployment. register-image: push it with the tag of ecs-image-tag-prefix/ecs-image-tag-sha-length (never latest), register a new revision of the task definition with it and point the service to it."
         type: string
         default: "force-new-deployment"
+      ecs-image-tag-prefix:
+        description: "Only with ecs-deploy-mode=register-image. Template of the prefix of the image tag; {project}, {stage}, {env} and {region} are expanded (for example {env}-)."
+        type: string
+        default: ""
+      ecs-image-tag-sha-length:
+        description: "Only with ecs-deploy-mode=register-image. Length of the commit sha in the image tag: 0 (default) is the full sha; otherwise 7 to 40."
+        type: number
+        default: 0
       ecr-repository:
         description: "Template of the ECR repository name."
         type: string

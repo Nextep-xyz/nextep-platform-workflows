@@ -180,7 +180,29 @@ else
   fi
   [[ -n "$(val bastion-id-ssm-param)" ]] && migrates=true
   [[ $db_access == iam-direct && -n "$(val db-endpoint-ssm-param)" ]] && migrates=true
-  [[ "$(val ecs-deploy-mode)" == force-new-deployment ]] || err "input 'ecs-deploy-mode' only supports force-new-deployment in P1 (got '$(val ecs-deploy-mode)')"
+fi
+# ecs-deploy-mode (docs/specs/ecs-registrar-imagen/SPEC.md): register-image only with compute=ecs, and its two tag inputs only with it.
+# The tag is resolved here with a filler sha by the same script the deploy uses (ecs-image-tag.sh), so a bad prefix fails before anything runs.
+if [[ $flow == cicd ]]; then
+  ecs_mode="$(val ecs-deploy-mode)"
+  case "$ecs_mode" in
+    force-new-deployment | register-image) ;;
+    *) err "input 'ecs-deploy-mode' must be force-new-deployment or register-image (got '$ecs_mode')" ;;
+  esac
+  tag_prefix="$(val ecs-image-tag-prefix)"
+  tag_length="$(val ecs-image-tag-sha-length)"
+  if [[ $ecs_mode == register-image ]]; then
+    [[ $compute == ecs ]] || err "input 'ecs-deploy-mode' register-image only applies when compute=ecs (got compute '$compute')"
+    if tag_stage="$(stage_of "$environment" 2>/dev/null)"; then
+      if ! tag_out="$(COMMIT_SHA="$(printf 'a%.0s' {1..40})" IMAGE_TAG_PREFIX="$tag_prefix" IMAGE_TAG_SHA_LENGTH="$tag_length" \
+        TPL_PROJECT="$project" TPL_STAGE="$tag_stage" TPL_ENV="$environment" TPL_REGION="$(val aws-region)" "$here/ecs-image-tag.sh" 2>&1)"; then
+        err "${tag_out#::error::}"
+      fi
+    fi
+  else
+    [[ -z $tag_prefix ]] || err "input 'ecs-image-tag-prefix' only applies with ecs-deploy-mode=register-image (got ecs-deploy-mode '$ecs_mode')"
+    [[ -z $tag_length || $tag_length == 0 ]] || err "input 'ecs-image-tag-sha-length' only applies with ecs-deploy-mode=register-image (got ecs-deploy-mode '$ecs_mode')"
+  fi
 fi
 if [[ $flow == environment-deploy && $migrates == true ]] || [[ $flow == cicd && $migrates == true ]]; then
   if [[ $db_access == iam-direct ]]; then
