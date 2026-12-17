@@ -1,5 +1,5 @@
 name: deploy-ecs
-description: ECS quick deploy - checks the runtime configuration, builds and pushes the image (tag = commit) and forces a new deployment.
+description: ECS quick deploy - checks the runtime configuration, builds and pushes the image and either forces a new deployment (default) or registers a new task definition revision with the image (deploy-mode register-image).
 inputs:
   project:
     description: Project prefix.
@@ -39,6 +39,18 @@ inputs:
     description: Build target.
     required: false
     default: ""
+  deploy-mode:
+    description: force-new-deployment (tag = commit, latest in dev, update-service --force-new-deployment) or register-image (tag = prefix + commit, never latest, new task definition revision).
+    required: false
+    default: force-new-deployment
+  image-tag-prefix:
+    description: Template of the image tag prefix. Only with deploy-mode register-image.
+    required: false
+    default: ""
+  image-tag-sha-length:
+    description: Length of the commit sha in the image tag (0 = full sha, otherwise 7 to 40). Only with deploy-mode register-image.
+    required: false
+    default: "0"
 runs:
   using: composite
   steps:
@@ -53,6 +65,10 @@ runs:
         CLUSTER_TEMPLATE: ${{ inputs.ecs-cluster-ssm-param }}
         SERVICE_TEMPLATE: ${{ inputs.ecs-service-ssm-param }}
         REPOSITORY_TEMPLATE: ${{ inputs.ecr-repository }}
+        DEPLOY_MODE: ${{ inputs.deploy-mode }}
+        IMAGE_TAG_PREFIX: ${{ inputs.image-tag-prefix }}
+        IMAGE_TAG_SHA_LENGTH: ${{ inputs.image-tag-sha-length }}
+        COMMIT_SHA: ${{ github.sha }}
       run: |
         set -euo pipefail
         stage="$("$SCRIPTS/derive-context.sh" --print)"
@@ -60,10 +76,17 @@ runs:
         cluster_param="$("$SCRIPTS/resolve-template.sh" ecs-cluster-ssm-param "$CLUSTER_TEMPLATE")"
         service_param="$("$SCRIPTS/resolve-template.sh" ecs-service-ssm-param "$SERVICE_TEMPLATE")"
         repository="$("$SCRIPTS/resolve-template.sh" ecr-repository "$REPOSITORY_TEMPLATE")"
+        # The tag: the full commit sha, as always, unless the mode is register-image (the one definition of its tag is ecs-image-tag.sh).
+        if [[ $DEPLOY_MODE == register-image ]]; then
+          image_tag="$("$SCRIPTS/ecs-image-tag.sh")"
+        else
+          image_tag="$COMMIT_SHA"
+        fi
         {
           echo "cluster-param=$cluster_param"
           echo "service-param=$service_param"
           echo "repository=$repository"
+          echo "image-tag=$image_tag"
         } >>"$GITHUB_OUTPUT"
     # parity: P-CI-07
     - name: Check the runtime configuration exists
@@ -83,13 +106,16 @@ runs:
       uses: aws-actions/amazon-ecr-login@03f1aad4c6c7ffd436567f42f9384779290529bd # v2.1.7
     # parity: P-CI-10
     - name: Build and push the image
+      id: build
       shell: bash
       env:
         SCRIPTS: ${{ github.action_path }}/../../../scripts
         AWS_REGION: ${{ inputs.aws-region }}
         REGISTRY: ${{ steps.ecr.outputs.registry }}
         ECR_REPOSITORY: ${{ steps.names.outputs.repository }}
-        IMAGE_TAG: ${{ github.sha }}
+        IMAGE_TAG: ${{ steps.names.outputs.image-tag }}
+        # register-image never pushes latest, in any environment; empty keeps what the script has always done (latest only in dev)
+        PUSH_LATEST: ${{ inputs.deploy-mode == 'register-image' && 'false' || '' }}
         ENVIRONMENT: ${{ inputs.environment }}
         DOCKERFILE: ${{ inputs.dockerfile }}
         BUILD_CONTEXT: ${{ inputs.docker-context }}
@@ -99,6 +125,7 @@ runs:
         "$SCRIPTS/build-push-image.sh"
     # parity: P-CI-13
     - name: Force a new ECS deployment
+      if: ${{ inputs.deploy-mode != 'register-image' }}
       shell: bash
       env:
         SCRIPTS: ${{ github.action_path }}/../../../scripts
@@ -108,3 +135,16 @@ runs:
       run: |
         set -euo pipefail
         "$SCRIPTS/ecs-deploy.sh"
+    # parity: H-19
+    - name: Register the image in a new task definition revision and deploy it
+      if: ${{ inputs.deploy-mode == 'register-image' }}
+      shell: bash
+      env:
+        SCRIPTS: ${{ github.action_path }}/../../../scripts
+        AWS_REGION: ${{ inputs.aws-region }}
+        ECS_CLUSTER_PARAM: ${{ steps.names.outputs.cluster-param }}
+        ECS_SERVICE_PARAM: ${{ steps.names.outputs.service-param }}
+        IMAGE: ${{ steps.build.outputs.image }}
+      run: |
+        set -euo pipefail
+        "$SCRIPTS/ecs-register-image.sh"
