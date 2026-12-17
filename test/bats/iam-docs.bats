@@ -64,7 +64,7 @@ load 'helpers'
 @test "the package publishing policy has no wildcard action, scopes the package actions to one repository and gates the bearer token to CodeArtifact" {
   local f="$REPO_ROOT/docs/iam/package-publish-policy.example.json"
   jq -e . "$f" >/dev/null
-  ! jq -e '.Statement[] | select([.Action] | flatten | any(. == "*" or test(":\*$")))' "$f" >/dev/null
+  ! jq -e '.Statement[] | select([.Action] | flatten | any(. == "*" or test(":\\*$")))' "$f" >/dev/null
   jq -e '[.Statement[] | select([.Action] | flatten | any(. == "codeartifact:PublishPackageVersion")) | .Resource] | flatten | all(test("^arn:aws:codeartifact:<REGION>:<ACCOUNT>:package/<DOMAIN>/<REPOSITORY>/npm/"))' "$f" >/dev/null
   jq -e '.Statement[] | select([.Action] | flatten | any(. == "sts:GetServiceBearerToken")) | .Condition.StringEquals["sts:AWSServiceName"] == "codeartifact.amazonaws.com"' "$f" >/dev/null
   # the role can publish and describe; it cannot delete, copy or dispose of versions
@@ -116,4 +116,25 @@ load 'helpers'
   [ "$(jq -c '[.Statement[] | .Action] | flatten | sort' "$f")" = '["ecr:DescribeImages"]' ]
   jq -e '[.Statement[] | select(.Effect != "Allow")] | length == 0' "$f" >/dev/null
   jq -e '[.Statement[] | .Resource] | flatten | all(test("^arn:aws:ecr:<REGION>:<ACCOUNT>:repository/<REPOSITORY>$"))' "$f" >/dev/null
+}
+
+# ---- ECS register-image mode (the statements added to the deploy role) -----------------------------------------------------------
+
+@test "ER-IAM: the register-image policy allows exactly the ECS actions the mode calls, with Resource * only for the two task definition actions, and PassRole only to ecs-tasks" {
+  local f="$REPO_ROOT/docs/iam/deploy-role-ecs-register-image-policy.example.json"
+  jq -e . "$f" >/dev/null
+  # the whole set, nothing else: a new action in the example is a decision a test has to know about
+  [ "$(jq -c '[.Statement[] | .Action] | flatten | sort' "$f")" = '["ecs:DescribeServices","ecs:DescribeTaskDefinition","ecs:RegisterTaskDefinition","ecs:TagResource","ecs:UpdateService","iam:PassRole","ssm:GetParameter"]' ]
+  ! jq -e '.Statement[] | select([.Action] | flatten | any(. == "*" or test(":\\*$")))' "$f" >/dev/null
+  # nothing that deletes, deregisters, creates or reconfigures a cluster or a service
+  ! jq -e '.Statement[] | select([.Action] | flatten | any(test("Delete|Deregister|Create|Run|Start|Stop|ExecuteCommand|Put|Update") and . != "ecs:UpdateService"))' "$f" >/dev/null
+  jq -e '[.Statement[] | select(.Effect != "Allow")] | length == 0' "$f" >/dev/null
+  # DescribeTaskDefinition and RegisterTaskDefinition cannot be scoped by IAM: they are the only statement with Resource "*", and it holds exactly those two
+  jq -e '[.Statement[] | select([.Resource] | flatten | any(. == "*")) | [.Action] | flatten | sort] == [["ecs:DescribeTaskDefinition","ecs:RegisterTaskDefinition"]]' "$f" >/dev/null
+  # everything else names one resource of its kind
+  jq -e '[.Statement[] | select([.Action] | flatten | any(. == "ecs:UpdateService")) | .Resource] | flatten | all(test("^arn:aws:ecs:<REGION>:<ACCOUNT>:service/<CLUSTER>/<SERVICE>$"))' "$f" >/dev/null
+  jq -e '[.Statement[] | select([.Action] | flatten | any(. == "ecs:TagResource")) | .Resource] | flatten | all(test("^arn:aws:ecs:<REGION>:<ACCOUNT>:task-definition/<FAMILY>:\\*$"))' "$f" >/dev/null
+  jq -e '[.Statement[] | select([.Action] | flatten | any(. == "ssm:GetParameter")) | .Resource] | flatten | all(test("^arn:aws:ssm:<REGION>:<ACCOUNT>:parameter/"))' "$f" >/dev/null
+  # PassRole: two roles, never a wildcard, and only to the ECS tasks service
+  jq -e '.Statement[] | select([.Action] | flatten | any(. == "iam:PassRole")) | ([.Resource] | flatten | length == 2 and all(test("^arn:aws:iam::<ACCOUNT>:role/[A-Za-z<>-]+$"))) and .Condition.StringEquals["iam:PassedToService"] == "ecs-tasks.amazonaws.com"' "$f" >/dev/null
 }

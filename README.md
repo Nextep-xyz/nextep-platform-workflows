@@ -61,7 +61,7 @@ flowchart LR
 
 | Workflow | Estado | Para qué |
 |---|---|---|
-| `lego-aws-cicd` | Implementado (P1) | Flujo rápido: gate → migración (si hay pendientes, túnel SSM) → deploy. `compute: lambda \| ecs` |
+| `lego-aws-cicd` | Implementado (P1) | Flujo rápido: gate → migración (si hay pendientes, túnel SSM) → deploy. `compute: lambda \| ecs`; en `ecs`, `ecs-deploy-mode` es `force-new-deployment` (default) o `register-image` (registra una revisión del task definition con la imagen, para ECR inmutable y task definition en IaC; `docs/runbook.md` §15) |
 | `lego-aws-environment-deploy` | Implementado (P1) | Ambiente completo: gate → infra (sin el stack del rol OIDC) → migraciones → verificación → seed; rollback por `image-tag` |
 | `lego-aws-image-publish` | Implementado (sin liberar) | Una imagen de un repo que la distribuye: por el push de un tag `vX.Y.Z` la construye, la sube a ECR como `X.Y.Z` (nunca `latest`) y emite su **digest**. Sin BD, sin deploy, sin telemetría. `docs/runbook.md` §10 |
 | `lego-engine-notify` | Implementado (sin liberar) | El repo que PRODUCE un componente compartido despierta a quien lo consume tras publicar una versión: valida el registro de consumidores y despacha su workflow con el token de una GitHub App acotado a esos repos. Solo avisa. `docs/runbook.md` §13 |

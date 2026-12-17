@@ -12,6 +12,7 @@
 | [`engine-sync-read-policy.example.json`](engine-sync-read-policy.example.json) | Minimum permissions of that role: `ecr:DescribeImages` on ONE repository. Nothing that writes, pulls layers or mints a token |
 | [`registry-read-trust-policy.example.json`](registry-read-trust-policy.example.json) | Trust policy of the READ-ONLY role that the gates and deploys use to install private packages (`registry-role-arn`): `lego-aws-cicd` and `lego-aws-environment-deploy` at a release tag, and one repository |
 | [`registry-read-policy.example.json`](registry-read-policy.example.json) | Minimum permissions of that role: mint the registry token and read one repository. Nothing that writes |
+| [`deploy-role-ecs-register-image-policy.example.json`](deploy-role-ecs-register-image-policy.example.json) | What the deploy role needs **in addition** to its image push permissions for `ecs-deploy-mode: register-image` (`docs/specs/ecs-registrar-imagen/SPEC.md`): read the two SSM names, describe and update ONE service, read and register task definitions, tag the revisions of ONE family, pass the two task roles to `ecs-tasks` only |
 
 Replace every `<...>` placeholder. Nothing here is a real account, role or resource.
 
@@ -76,6 +77,17 @@ role and **not** the publishing role.
 - **The barrier**: the trust policy pins `job_workflow_ref` to `lego-engine-sync.yml` at an EXACT release tag and `sub` to `repo:<org>/<repo>:ref:refs/heads/<branch>` (a `StringEquals`, no wildcard): the ring is one branch. A consumer that synchronizes another ring gets another role.
 - **The `verify` job** also holds `id-token`, only for the read-only registry login (`registry-role-arn`). If you use it, list `lego-engine-sync.yml` in the trust policy of the registry-read role, in addition to the two deploy-family workflows.
 - Same status as the others for `job_workflow_ref` as an IAM condition (**NOT VERIFIED**, [ADR 0001](../adr/0001-s1-job-workflow-ref-in-iam.md)).
+
+## The ECS register-image mode (`ecs-deploy-mode: register-image`)
+
+Not a new role: these statements are added to the deploy role of the (project, environment) that uses the mode. The ECR push permissions of the quick deploy are the same as before and are not repeated here.
+
+- **`ecs:DescribeTaskDefinition` and `ecs:RegisterTaskDefinition` accept only `Resource: "*"`.** They have no resource-level scope in IAM, so no ARN can narrow them: that is why they are the only actions in the example with a wildcard resource, and a test pins it. What narrows the blast radius is the rest: `UpdateService` is scoped to **one** service, `PassRole` to **two** roles and to `ecs-tasks.amazonaws.com`, and `TagResource` to the revisions of **one** family.
+- **`iam:PassRole`** is what lets a new revision name the task role and the execution role. The condition `iam:PassedToService = ecs-tasks.amazonaws.com` keeps the deploy role from handing those roles to any other service. List exactly the roles the task definition already has.
+- **`ecs:TagResource`**: registering a revision **with tags** needs it. The mode copies the tags of the current revision, so a task definition that has tags needs this statement; one without tags does not. This comes from the AWS documentation and is **NOT VERIFIED** against a real account (the first run in `dev` settles it).
+- `aws ecs wait services-stable` only needs `ecs:DescribeServices`, already granted.
+- The way back is manual: `aws ecs update-service --task-definition <family>:<revision>` with the revision the log printed as `previous`. That is the same `UpdateService` + `PassRole` of the example; no deregister permission is granted.
+- Same status as the others for the exact action set: it is **NOT VERIFIED** beyond the documentation.
 
 ## Moving to a new major (`v2.0.0`): update the trust policies FIRST
 

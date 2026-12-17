@@ -818,3 +818,59 @@ Changing `required` for a kind turns every repository of that kind red in its ne
 `lego-aws-cicd` and `lego-aws-environment-deploy` compose the checklist. The other `lego-*` workflows are declared `exempt` in `docs/evidence-surface.yml` ("pending until F1 is proven"): `lego-node-ci` still uses the packages evidence block alone, and the publish, image and engine families keep their own summaries. The `nextep-packages-evidence` composite keeps running in the two deploy workflows: it writes the `40-packages` part.
 
 **Not verified in a real run yet:** that tables inside `<details>` render on GitHub, that the child of `make guardrails` or `cdk` inherits the redirected summary, that `NEXTEP_EVIDENCE_DIR` set through `GITHUB_ENV` by one composite is seen by the later composites of the same job, and the order of the summaries of several jobs on the page of the run. The number of warnings and the rule ids of the guard are not in the checklist yet (they need the package to write its result): until then a guard that passed with warnings shows `passed`.
+
+## 15. ECS: forcing a deployment or registering the image (`ecs-deploy-mode`, since v2.5.0)
+
+`lego-aws-cicd` with `compute: ecs` has two modes (`ecs-deploy-mode`). `docs/specs/ecs-registrar-imagen/SPEC.md` is the design.
+
+### 15.1 Which one to use
+
+| | `force-new-deployment` (default) | `register-image` |
+|---|---|---|
+| Image tag | the full commit sha | `<ecs-image-tag-prefix><sha>` (sha cut to `ecs-image-tag-sha-length`) |
+| `latest` | pushed in `dev` only | **never**, in any environment |
+| Task definition | not touched: the service restarts what it already runs | a **new revision** is registered with the new image and the service is pointed to it |
+| Use it when | the task definition points to a mutable tag (`latest`) and the ECR repository allows overwriting it | the task definition has the image tag **pinned**, the ECR repository has **immutable** tags, or the lifecycle rules of the repository match a tag prefix |
+
+With `force-new-deployment` on an immutable repository the second `latest` push is refused, and a service whose task definition did not change restarts the **old** image. That is what `register-image` solves.
+
+### 15.2 What `register-image` does
+
+1. The tag is `ecs-image-tag-prefix` (a template: `{project}`, `{stage}`, `{env}`, `{region}`, for example `{env}-`) followed by the commit sha, cut to `ecs-image-tag-sha-length` (`0` = full sha; otherwise `7` to `40`). The result must be a valid image tag (at most 128 characters, no `/`, no spaces); the validation resolves it with a filler sha, so a bad prefix fails before anything runs, naming the input.
+2. The image is built and pushed with that tag only. If the tag already exists in ECR it is not rebuilt (same commit, immutable tag).
+3. `scripts/ecs-register-image.sh` reads the cluster and the service from the two SSM parameters, takes the task definition the **service runs now**, replaces the image of the containers whose repository is the one just pushed (any previous tag; sidecars and other repositories are untouched), registers a new revision, runs `update-service --task-definition` and waits for `services-stable` (about 10 minutes at most).
+4. Only the fields of `scripts/lib/ecs-register-fields` go into the new revision (an allow list); everything read-only is dropped, tags are kept.
+5. If the task definition already runs exactly that image (a re-run), no revision is registered and the service is not updated; the wait still runs.
+6. After the wait it checks that the service ended on the **new** revision: with a deployment circuit breaker, a failed rollout goes back to the old revision and looks "stable". That is reported as a failure.
+
+The log prints only `family:revision` (previous and new), never an ARN or an account id.
+
+### 15.3 Going back to a previous revision
+
+The log line `registered task definition <family>:<new> (previous: <family>:<old>)` names the way back. Nothing here reverts automatically and the database is never touched. In PowerShell, with the role of the environment:
+
+```powershell
+aws ecs update-service --cluster <CLUSTER> --service <SERVICE> --task-definition <family>:<old> --query "service.serviceName" --output json
+aws ecs wait services-stable --cluster <CLUSTER> --services <SERVICE>
+```
+
+The next deploy of the IaC registers its own revision with the image tag **it** pins: update that pin (or accept that the IaC deploy goes back to it). The revisions registered by the pipeline are not deleted; deregistering the old ones is a manual, optional cleanup.
+
+### 15.4 Reading a failure
+
+| Message (fragment) | Meaning | Action |
+|---|---|---|
+| `input 'ecs-deploy-mode' must be force-new-deployment or register-image` | A value that does not exist | Fix the input |
+| `input 'ecs-deploy-mode' register-image only applies when compute=ecs` | The mode was set on a lambda or static caller | Remove it |
+| `input 'ecs-image-tag-prefix' only applies with ecs-deploy-mode=register-image` (or the sha length) | A tag input with the default mode: it would do nothing, so it is refused | Set the mode or remove the input |
+| `input 'ecs-image-tag-sha-length' must be 0 … or a whole number from 7 to 40` | A length outside the range, or not a number | Use `0` or `7`..`40` |
+| `input 'ecs-image-tag-prefix' produces the image tag '…', which is not valid` | The resolved tag has a character a tag cannot have, starts with `.` or `-`, or is over 128 characters | Fix the prefix (letters, digits, `_`, `.`, `-`) |
+| `no container of <family>:<rev> uses the image repository '<repo>'` | The task definition of the service does not run the repository that `ecr-repository` names | Nothing was changed. Check `ecr-repository` and the container images of the task definition |
+| `register-task-definition for <family>:<rev> failed: …` | ECS refused the revision (permissions, `PassRole`, `TagResource`, an invalid field) | The message is sanitized. Compare the deploy role with `docs/iam/deploy-role-ecs-register-image-policy.example.json`. The service was not updated |
+| `service … did not become stable on <new> (previous: <old>)` | The rollout did not finish in about 10 minutes | Read the events of the service. The new revision stays registered and the service points to it; go back with §15.3 if needed |
+| `service … ended on <old>, not on <new>` | The service is stable on the old revision: the circuit breaker rolled the deployment back | The new image does not start (health check, secrets, port). Fix forward; the old revision is already running |
+
+### 15.5 NOT VERIFIED
+
+Written from the documentation and verified with a fake `aws`, the real `jq` and a realistic `describe-task-definition` fixture. **Never run against a real ECS service:** which fields `describe-task-definition` returns for every launch type, the `ecs:TagResource` requirement when registering with tags, the wait time of `services-stable` for a slow service, the behavior of the circuit breaker check, and the exact action set of the IAM example. The first adoption in `dev` of a consumer settles them.
+
