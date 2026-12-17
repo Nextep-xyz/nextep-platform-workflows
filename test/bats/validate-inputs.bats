@@ -279,7 +279,7 @@ registry_env() {
   [[ "$output" == *"unknown placeholder '{nope}'"* ]]
 }
 
-@test "ecs-deploy-mode: only force-new-deployment exists in P1" {
+@test "ecs-deploy-mode: a value that is neither force-new-deployment nor register-image is rejected" {
   cicd_ecs_env
   export INPUT_ECS_DEPLOY_MODE=register-task-definition
   run_validate cicd

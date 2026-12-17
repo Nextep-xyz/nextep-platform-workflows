@@ -137,6 +137,13 @@ inputs:
   ecs-deploy-mode:
     type: string
     default: "force-new-deployment"
+  # register-image mode of compute=ecs (docs/specs/ecs-registrar-imagen/SPEC.md); both are only valid with ecs-deploy-mode=register-image
+  ecs-image-tag-prefix:
+    type: string
+    default: ""
+  ecs-image-tag-sha-length:
+    type: number
+    default: 0
   ecr-repository:
     type: string
     default: ""
