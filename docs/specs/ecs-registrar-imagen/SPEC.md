@@ -50,7 +50,7 @@ Sin secrets nuevos, sin outputs nuevos, **sin cambiar el `name:` de ningún job*
 
 ### 2.2 Secuencia de `deploy-ecs` en `register-image`
 
-1. Resolver nombres (cluster, service, repositorio) **y el tag** con `scripts/ecs-image-tag.sh`: prefijo resuelto + SHA recortado. En el modo por defecto (prefijo vac�o, largo 0) el tag es `github.sha` completo, como siempre.
+1. Resolver nombres (cluster, service, repositorio) **y el tag** con `scripts/ecs-image-tag.sh`: prefijo resuelto + SHA recortado. En el modo por defecto (prefijo vacío, largo 0) el tag es `github.sha` completo, como siempre.
 2. Comprobar la configuración de runtime (sin cambios).
 3. Login a ECR (sin cambios).
 4. `build-push-image.sh` con `PUSH_LATEST=false`: empuja **solo** el tag; no empuja `latest` en **ningún** ambiente. La idempotencia por tag existente se conserva.
@@ -134,7 +134,7 @@ Una fase = un commit coherente; no se avanza con la anterior en rojo. Rama `feat
 
 ### F1 — Este spec *(commit `docs: Add the ecs register-image spec`)*
 ### F2 — Contrato y validación
-- **Toca:** `contracts/lego-aws-cicd.contract.yml`, `.github/workflows/lego-aws-cicd.yml` (solo declarar los inputs, para que G12 pase), `scripts/validate-inputs.sh`, `scripts/ecs-image-tag.sh` (nuevo: la **�nica** definici�n del tag, que usan la validaci�n y el deploy), `test/bats/validate-inputs-ecs-register.bats`, `test/bats/validate-inputs.bats` (solo el t�tulo de un test). **No toca:** composites, scripts de deploy.
+- **Toca:** `contracts/lego-aws-cicd.contract.yml`, `.github/workflows/lego-aws-cicd.yml` (solo declarar los inputs, para que G12 pase), `scripts/validate-inputs.sh`, `scripts/ecs-image-tag.sh` (nuevo: la **única** definición del tag, que usan la validación y el deploy), `test/bats/validate-inputs-ecs-register.bats`, `test/bats/validate-inputs.bats` (solo el título de un test). **No toca:** composites, scripts de deploy.
 - **Aceptación:** `bats test/bats/validate-inputs*.bats test/gates/contract-sync.bats` verde. **Rollback:** revertir el commit. **Checkpoint:** `feat: Validate the register-image inputs of the ecs deploy`.
 ### F3 — Scripts
 - **Toca:** `scripts/build-push-image.sh` (`PUSH_LATEST`), `scripts/ecs-register-image.sh`, `scripts/lib/ecs-register-fields`, `test/bats/fakes/aws` (llamadas de ECS), `test/fixtures/ecs/*`, `test/bats/ecs-register-image.bats`, `test/bats/deploy-scripts.bats`. **No toca:** workflows ni composites.
@@ -161,5 +161,5 @@ Característica nueva y aditiva (inputs con default, valor nuevo de un enum, scr
 
 ## 8. Estado y retoma
 
-- **Estado: APROBADO 2026-12-17.** F1 y F2 hechas. Se actualiza al cerrar cada fase.
+- **Estado: APROBADO 2026-12-17.** F1 a F5 hechas (spec, validación, scripts, cableado, docs e IAM). F6 (verificación completa) y F7 (entrega) en curso. Se actualiza al cerrar cada fase.
 - **Prompt de retoma:** *«Lee `docs/specs/ecs-registrar-imagen/SPEC.md` completo y ejecuta la fase pendiente (§6). Si la realidad contradice el spec, para y actualízalo primero. No crees ni muevas tags a mano. Reporta Hecho / Verificado / No verificado / Brechas.»*

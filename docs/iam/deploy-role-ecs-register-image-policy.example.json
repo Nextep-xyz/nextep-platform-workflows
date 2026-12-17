@@ -1,0 +1,52 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadTheClusterAndServiceNames",
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": [
+        "arn:aws:ssm:<REGION>:<ACCOUNT>:parameter/<PROJECT>/<SERVICE-PATH>/<STAGE>/ecs-cluster-name",
+        "arn:aws:ssm:<REGION>:<ACCOUNT>:parameter/<PROJECT>/<SERVICE-PATH>/<STAGE>/ecs-service-name"
+      ]
+    },
+    {
+      "Sid": "DescribeAndUpdateOneService",
+      "Effect": "Allow",
+      "Action": [
+        "ecs:DescribeServices",
+        "ecs:UpdateService"
+      ],
+      "Resource": "arn:aws:ecs:<REGION>:<ACCOUNT>:service/<CLUSTER>/<SERVICE>"
+    },
+    {
+      "Sid": "ReadAndRegisterTaskDefinitions",
+      "Effect": "Allow",
+      "Action": [
+        "ecs:DescribeTaskDefinition",
+        "ecs:RegisterTaskDefinition"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "TagTheRevisionsOfOneFamily",
+      "Effect": "Allow",
+      "Action": "ecs:TagResource",
+      "Resource": "arn:aws:ecs:<REGION>:<ACCOUNT>:task-definition/<FAMILY>:*"
+    },
+    {
+      "Sid": "PassTheTaskRolesToEcsTasksOnly",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": [
+        "arn:aws:iam::<ACCOUNT>:role/<TASK-ROLE>",
+        "arn:aws:iam::<ACCOUNT>:role/<EXECUTION-ROLE>"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "ecs-tasks.amazonaws.com"
+        }
+      }
+    }
+  ]
+}
